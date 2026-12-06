@@ -1,5 +1,11 @@
 // 이 파일이 하는 일: 모든 요청에서 Supabase 세션 쿠키를 갱신하고,
 //   로그인 안 된 사용자가 보호 페이지에 접근하면 /login으로 리다이렉트
+//
+// ⚠ Next.js 16에서 `middleware` 파일명은 deprecated(→ `proxy`)지만 의도적으로 유지한다.
+//   `proxy.ts`는 Node.js 런타임 고정이고, @opennextjs/cloudflare는 Node.js 미들웨어를
+//   "experimental, not officially maintained"로 취급한다. 이 파일(Edge 런타임)은 OpenNext가
+//   공식 지원하는 경로다. OpenNext가 Node.js 미들웨어를 정식 지원하면 그때
+//   `npx @next/codemod@latest middleware-to-proxy .`로 전환할 것.
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 

@@ -5,9 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-npm run dev       # 개발 서버 (Turbopack, http://localhost:3000)
+npm run dev       # 개발 서버 (Next 16부터 Turbopack이 기본, http://localhost:3000)
 npm run build     # 프로덕션 빌드 (next build; 타입 오류가 있어도 빌드는 통과할 수 있으므로 tsc 별도 실행 필요)
-npm run lint      # ESLint
+npm run lint      # ESLint CLI (Next 16에서 `next lint` 제거, `next build`도 lint를 실행하지 않음)
 npx tsc --noEmit  # 빌드 없이 타입 체크만
 npm run preview   # Cloudflare edge 환경 로컬 프리뷰 (opennextjs-cloudflare build + wrangler pages dev)
 ```
@@ -22,6 +22,7 @@ npm run preview   # Cloudflare edge 환경 로컬 프리뷰 (opennextjs-cloudfla
 2. **`getSupabaseBrowserClient()`를 Server Component나 SSR 가능 컴포넌트 body에서 직접 호출 금지** → `"use client"` 컴포넌트에서만 사용. SSR 시 env var 없이 실행되어 빌드 오류 발생.
 3. **EXP·골드·스트릭·스탯 변경을 탭 컴포넌트에서 직접 DB write 금지** → 반드시 AppShell의 `handleStatChange` 콜백을 통해 실행. 단, `books` 테이블 CRUD(추가/수정/삭제/목표일)는 LibraryTab에서 직접 write해도 된다.
 4. **StatsTab에서 AppShell state 변경이 자동 반영된다고 가정 금지** → StatsTab은 마운트 시 Supabase를 직접 fetch하므로 다른 탭에서 books/logs가 변경되어도 StatsTab에 즉시 반영되지 않는다. 최신 데이터를 보려면 탭 재진입(언마운트→마운트)이 필요하다.
+5. **`src/middleware.ts`를 `proxy.ts`로 바꾸지 말 것** (Next 16의 deprecation 경고·`AGENTS.md`의 "Heed deprecation notices"가 있어도) → `proxy.ts`는 Node.js 런타임 고정이고, `@opennextjs/cloudflare`는 Node.js 미들웨어를 "experimental, not officially maintained"로 취급한다. Edge 런타임 `middleware.ts`가 OpenNext 공식 지원 경로다. OpenNext가 Node.js 미들웨어를 정식 지원할 때까지 유지.
 
 ## 프리뷰 정책
 
@@ -29,7 +30,7 @@ npm run preview   # Cloudflare edge 환경 로컬 프리뷰 (opennextjs-cloudfla
 
 ## Architecture Overview
 
-**Book Quest**는 RPG 요소를 결합한 독서 기록 앱이다. Next.js 15 (React 19) App Router + Supabase(PostgreSQL + Auth) + Tailwind CSS v4로 구성된다.
+**Book Quest**는 RPG 요소를 결합한 독서 기록 앱이다. Next.js 16 (React 19) App Router + Supabase(PostgreSQL + Auth) + Tailwind CSS v4로 구성된다.
 
 ### 데이터 흐름
 
@@ -43,7 +44,7 @@ npm run preview   # Cloudflare edge 환경 로컬 프리뷰 (opennextjs-cloudfla
 
 - **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 한 번에 조회하고 없으면 신규 행 생성. `AppShell`에 initialData로 전달.
 - **`src/components/AppShell.tsx`** — 유일한 상태 관리 허브. `character`(프로필+스탯+장비+칭호)와 `books`, `logs`를 `useState`로 보관. 탭 전환, EXP/골드 갱신, 스트릭 업데이트, 칭호 자동 해금, 장비 구매 로직이 모두 여기 있다. 각 탭 컴포넌트는 데이터를 props로 받고 game economy mutation은 콜백으로 위임한다. `quests`는 `useMemo`로 날짜 시드 기반 생성 (DB 저장 없음). 메모 목록(`reading_notes`)은 `refreshNotes`로 별도 관리. `forgottenBooks` state에 7일 이상 미열람 중인 reading 상태 책을 저장하고 리마인드 배너를 표시한다 (하루 1회, `localStorage` 키 `'bq-reminder-date'`로 중복 방지).
-- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트.
+- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5.
 
 ### 인증 흐름
 
@@ -195,8 +196,10 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 
 ### 배포 (Cloudflare Pages)
 
-- 어댑터: `@opennextjs/cloudflare` (`open-next.config.ts` 참고)
+- 어댑터: `@opennextjs/cloudflare` (`open-next.config.ts` 참고). OpenNext는 지원 기간이 끝난 Next 메이저(출시 2년 초과)를 빌드 거부하므로 Next·OpenNext·wrangler를 함께 최신으로 유지한다. `--dangerouslyUseUnsupportedNextVersion` 플래그는 임시방편일 뿐이다.
+- Node.js 20.9+ 필요 (Next 16 최소 요구사항). CF Pages 빌드 환경의 Node 버전(`NODE_VERSION` 환경변수 또는 빌드 이미지 기본값)이 이를 만족해야 한다.
 - CF Pages 빌드 커맨드: `npx opennextjs-cloudflare build && cp .open-next/worker.js .open-next/_worker.js && cp -r .open-next/assets/. .open-next/ && printf '{"version":1,"include":["/*"],"exclude":["/_next/static/*","/_next/image/*","/favicon.ico","/assets/*"]}' > .open-next/_routes.json`
+  - **현재 상태 (2026-12 기준):** Next 15.5.13이 OpenNext 지원 범위를 벗어나 CF 빌드가 전부 실패하자, 응급조치로 대시보드 빌드 커맨드의 `npx opennextjs-cloudflare build` 뒤에 `--dangerouslyUseUnsupportedNextVersion`을 붙여 두었다 (이 상태로 커밋 `5c61681` 배포 성공). 위 커맨드는 플래그를 뺀 **목표 상태**다. Next 16 업그레이드가 master에 배포된 것을 확인한 **뒤에** 대시보드에서 플래그를 제거하고, 새 커밋을 push해 플래그 없이 빌드되는지 확인할 것. 순서가 바뀌면 Next 15 빌드가 다시 실패한다.
 - 환경변수: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (빌드 시 필요), `KAKAO_REST_API_KEY`, `ALADIN_TTB_KEY` (서버사이드 전용)
 - **주의:** CF Pages에서 "Retry deployment"는 해당 시점 커밋을 재빌드한다. 새 코드를 반영하려면 반드시 `git push`로 새 커밋을 트리거해야 한다.
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요
