@@ -886,9 +886,11 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
   const [description, setDescription] = useState("");
   const [targetDate, setTargetDate] = useState("");
 
-  // 커뮤니티 정보
+  // 페이지 정보: 커뮤니티 기록 + 알라딘 공식 쪽수
   const [communityInfo, setCommunityInfo] = useState<CommunityBookInfo | null>(null);
+  const [aladinPages, setAladinPages] = useState<number | null>(null);
   const [communityLoading, setCommunityLoading] = useState(false);
+  const selectSeqRef = useRef(0); // 책을 빠르게 바꿔 고를 때 늦게 온 이전 응답 무시
 
   const [saving, setSaving] = useState(false);
 
@@ -933,22 +935,27 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
     setIsbn(isbn13);
     setShowDropdown(false);
 
-    // 커뮤니티 페이지 정보 조회
+    // 페이지 정보 조회: 알라딘 공식 쪽수 우선, 없으면 커뮤니티 다수결 값
+    const seq = ++selectSeqRef.current;
+    setCommunityInfo(null);
+    setAladinPages(null);
     if (isbn13) {
       setCommunityLoading(true);
-      setCommunityInfo(null);
       try {
-        const res = await fetch(`/api/books/page-info?isbn=${isbn13}`);
-        const { data }: { data: CommunityBookInfo | null } = await res.json();
+        const res = await fetch(`/api/books/page-info?isbn=${encodeURIComponent(isbn13)}`);
+        const { data, aladin_pages }: { data: CommunityBookInfo | null; aladin_pages?: number | null } =
+          await res.json();
+        if (seq !== selectSeqRef.current) return;
         setCommunityInfo(data);
-        if (data?.total_pages) setTotalPages(data.total_pages);
+        setAladinPages(aladin_pages ?? null);
+        const autoPages = aladin_pages || data?.total_pages;
+        if (autoPages) setTotalPages(autoPages);
       } catch {
+        if (seq !== selectSeqRef.current) return;
         setCommunityInfo(null);
       } finally {
-        setCommunityLoading(false);
+        if (seq === selectSeqRef.current) setCommunityLoading(false);
       }
-    } else {
-      setCommunityInfo(null);
     }
   }
 
@@ -982,7 +989,7 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
   function resetForm() {
     setTitle(""); setAuthor(""); setTotalPages(300); setPriorPages(0); setGenre("wisdom");
     setIsbn(""); setPublisher(""); setCoverUrl(""); setDescription(""); setTargetDate("");
-    setCommunityInfo(null); setQuery(""); setResults([]);
+    setCommunityInfo(null); setAladinPages(null); setQuery(""); setResults([]);
     setShowDropdown(false); setSearchFailed(false);
     setOpen(false);
   }
@@ -1143,16 +1150,35 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
             <span className="text-sm text-gray-400">페이지</span>
           </div>
 
-          {/* 커뮤니티 페이지 힌트 */}
+          {/* 페이지 정보 힌트 (알라딘 공식 쪽수 + 커뮤니티) */}
           {communityLoading && (
             <p className="text-xs text-blue-400 dark:text-blue-300 mt-1.5 pl-1">
-              커뮤니티 정보 불러오는 중...
+              페이지 정보 불러오는 중...
             </p>
+          )}
+          {!communityLoading && aladinPages && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 bg-[#EEF3EE] dark:bg-[#3D5A3E]/20 border border-[#D4E4D4] dark:border-[#3D5A3E]/40 rounded-lg px-3 py-2 text-xs text-[#3D5A3E] dark:text-[#6BA368]">
+              <span>
+                {totalPages === aladinPages
+                  ? `📘 알라딘 정보로 ${aladinPages}p를 자동 입력했어요`
+                  : `📘 알라딘 기준 ${aladinPages}p`}
+              </span>
+              {totalPages !== aladinPages && (
+                <button
+                  type="button"
+                  onClick={() => setTotalPages(aladinPages)}
+                  className="shrink-0 px-2 py-0.5 rounded-full border border-[#5B8C5A] text-[10px] font-medium hover:bg-[#5B8C5A] hover:text-white transition-colors"
+                >
+                  적용
+                </button>
+              )}
+            </div>
           )}
           {!communityLoading && communityInfo && (
             <div className="mt-1.5 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/50 rounded-lg px-3 py-2 text-xs text-blue-700 dark:text-blue-300">
               {renderCommunityHint(communityInfo)}
-              {communityInfo.page_entries.length > 1 && (
+              {(communityInfo.page_entries.length > 1 ||
+                (aladinPages !== null && communityInfo.total_pages !== aladinPages)) && (
                 <div className="mt-1 flex gap-2 flex-wrap">
                   {[...communityInfo.page_entries]
                     .sort((a, b) => b.count - a.count)
@@ -1175,7 +1201,7 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
               )}
             </div>
           )}
-          {!communityLoading && !communityInfo && isbn && (
+          {!communityLoading && !communityInfo && !aladinPages && isbn && (
             <p className="text-xs text-gray-400 dark:text-gray-600 mt-1.5 pl-1">
               페이지 수를 입력해주세요 (책 뒷면에서 확인 가능)
             </p>

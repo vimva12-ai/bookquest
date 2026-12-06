@@ -1,32 +1,32 @@
-// 이 파일이 하는 일: 커뮤니티 페이지 정보 조회(GET) / 기여(POST)
+// 이 파일이 하는 일: 페이지 정보 조회(GET: 커뮤니티 + 알라딘 공식 쪽수) / 커뮤니티 기여(POST)
 import { NextResponse } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { fetchAladinPageCount } from "@/lib/aladin";
 
 interface PageEntry {
   pages: number;
   count: number;
 }
 
+// 응답: { data: CommunityBookInfo | null, aladin_pages: number | null }
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const isbn = searchParams.get("isbn");
 
   if (!isbn) {
-    return NextResponse.json({ data: null });
+    return NextResponse.json({ data: null, aladin_pages: null });
   }
 
   const supabase = await getSupabaseServerClient();
-  const { data, error } = await supabase
-    .from("community_book_info")
-    .select("*")
-    .eq("isbn", isbn)
-    .maybeSingle();
+  const [community, aladinPages] = await Promise.all([
+    supabase.from("community_book_info").select("*").eq("isbn", isbn).maybeSingle(),
+    fetchAladinPageCount(isbn),
+  ]);
 
-  if (error || !data) {
-    return NextResponse.json({ data: null });
-  }
-
-  return NextResponse.json({ data });
+  return NextResponse.json({
+    data: community.error ? null : community.data ?? null,
+    aladin_pages: aladinPages,
+  });
 }
 
 export async function POST(request: Request) {
