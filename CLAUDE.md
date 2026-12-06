@@ -116,7 +116,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 `TabId` 타입: `"library" | "character" | "shop" | "achievements" | "stats"`
 
-대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `gold`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다. AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
+대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다. AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
 
 탭별 컴포넌트 (`src/components/tabs/`):
 
@@ -133,7 +133,11 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.
 - **`ShopTab.tsx`** — 장비 구매. 슬롯 탭 전환 시 `previewTier` state가 리셋되며, 등급 행 클릭 시 미리보기 캐릭터에 즉시 반영. 구매 버튼만 `e.stopPropagation()`으로 미리보기 클릭과 분리.
 - **`AchievementsTab.tsx`** — 28개 업적 카드. `AchievementStats`를 prop으로 받으며 DB 조회 없음.
-- **`StatsTab.tsx`** — 독서량 차트 주간(7일)/월간(4주)/연간(12개월) 탭. 스트릭 캘린더는 페이지 수에 따라 3단계 색상 (1–50p 연한 초록, 51–100p 기본 초록, 101p+ 진한 초록). Recharts `BarChart`/`PieChart` 사용.
+- **`StatsTab.tsx`** — 위에서부터 요약 지표 4칸(연속 독서/완독/총 페이지/평균 완독) → 독서량 → 장르 분포 → 스트릭 캘린더 → 월별 완독 목록.
+  - **독서량 차트**: 일간(최근 7일)/주간(이번 주 월~일)/월간(이번 달 주차, 29일 이후는 5주차)/연간(12개월). 막대는 한 가지 색(`--chart-bar`)이고 책별 색 구분은 없다. 막대를 누르면 그 막대만 진하게 표시되고, 아래 "책별 독서량" 목록이 그 기간 것으로 바뀐다. 다시 누르거나 "전체 보기"를 누르면 기간 전체로 돌아간다. 목록은 항상 **읽은 페이지가 많은 순**으로 정렬하고 5권까지만 보여 준 뒤 "더 보기"로 펼친다.
+  - **막대 선택은 Recharts 이벤트가 아니라 차트 위에 겹친 투명 `<button>`으로 처리**한다 (열 하나에 버튼 하나, 왼쪽은 `Y_AXIS_WIDTH`만큼 비움). Recharts `onClick`의 `activeTooltipIndex`는 hover 상태에 의존해 모바일 첫 탭에서 비어 있을 수 있다. YAxis 너비를 바꾸면 `Y_AXIS_WIDTH`도 같이 바꿀 것.
+  - **색상은 `globals.css`의 CSS 변수**(`--chart-bar/grid/axis/cursor`, `--streak-1~3`)를 쓴다. 라이트/다크 값을 따로 정해 대비를 확인했다. 잔디는 라이트에서 많이 읽을수록 진하게, 다크에서 많이 읽을수록 밝게 칠한다. 막대 트랙·칩 배경은 Tailwind 기본 gray(푸른 기)가 아니라 `TRACK` 상수(따뜻한 회색 / `white/10`)를 쓴다.
+  - 월별 완독은 `completed_at`(UTC ISO)을 `toLocalDateStr(new Date(...))`로 바꾼 뒤 월을 자른다.
 
 ### 캐릭터 렌더링 (`src/components/character/`)
 

@@ -386,7 +386,6 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId }
           {activeTab === "stats" && (
             <StatsTab
               userId={userId}
-              gold={character.profile.gold}
               streak={character.profile.streak}
             />
           )}

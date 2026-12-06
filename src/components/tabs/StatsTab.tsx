@@ -1,126 +1,185 @@
-// 이 파일이 하는 일: 통계 탭 — 요약 카드, 주간 차트, 장르 분포, 월별 완독, 스트릭 캘린더
+// 이 파일이 하는 일: 통계 탭 — 요약 지표, 기간별 독서량 차트(막대를 누르면 그 기간의 책별 순위), 장르 분포, 스트릭 캘린더, 월별 완독
 "use client";
 
 import { useEffect, useState } from "react";
 import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell,
+  BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, ResponsiveContainer,
 } from "recharts";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { GENRE_INFO } from "@/lib/game/stats";
-import type { Book, ReadingLog } from "@/types/database";
+import type { Book, Genre, ReadingLog } from "@/types/database";
 import { toLocalDateStr } from "@/lib/date";
 
-// ─── 타입 ────────────────────────────────────────────────
-interface GenreData  { name: string; value: number; color: string }
-interface MonthGroup { month: string; label: string; books: Book[] }
-type StackedBar = { label: string; [k: string]: number | string };
+// 차트·잔디 색은 globals.css의 CSS 변수(--chart-*, --streak-*)로 관리한다.
+// 라이트/다크가 각각 따로 정해져 있어 다크모드에서도 대비가 유지된다.
 
-// ─── 요약 카드 ───────────────────────────────────────────
-function SummaryCard({ icon, label, value, bg }: { icon: string; label: string; value: string; bg: string }) {
+// ─── 타입 ────────────────────────────────────────────────
+type Period = "daily" | "weekly" | "monthly" | "yearly";
+interface DateGroup  { label: string; fullLabel: string; dates: string[] }
+interface MonthGroup { month: string; label: string; books: Book[] }
+
+const CARD = "bg-white dark:bg-[#242B24] rounded-2xl p-4 border border-gray-100 dark:border-gray-800";
+const TITLE = "font-bold text-gray-800 dark:text-gray-100 text-sm";
+// 막대 트랙·칩 배경 — 기본 gray는 푸른 기가 있어 포레스트 톤에 맞춘 따뜻한 회색/반투명 흰색을 쓴다
+const TRACK = "bg-[#F0EDE7] dark:bg-white/10";
+const DELETED_KEY = "__deleted__";
+const RANKING_PREVIEW = 5; // 책별 순위 기본 표시 개수
+const Y_AXIS_WIDTH = 34;    // 막대 선택용 투명 버튼을 차트 영역에 맞추는 데 사용
+
+const PERIOD_TABS: Array<{ id: Period; label: string; scope: string }> = [
+  { id: "daily",   label: "일간", scope: "최근 7일" },
+  { id: "weekly",  label: "주간", scope: "이번 주" },
+  { id: "monthly", label: "월간", scope: "이번 달" },
+  { id: "yearly",  label: "연간", scope: "올해" },
+];
+
+// ─── 요약 지표 한 칸 ─────────────────────────────────────
+function StatTile({ icon, label, value, unit }: { icon: string; label: string; value: string; unit?: string }) {
   return (
-    <div className={`rounded-2xl p-4 flex flex-col gap-1 ${bg}`}>
-      <span className="text-2xl">{icon}</span>
-      <p className="text-xs text-gray-500 dark:text-gray-400">{label}</p>
-      <p className="text-xl font-bold text-gray-800 dark:text-gray-100">{value}</p>
+    <div className="flex flex-col items-center gap-0.5 px-1 min-w-0">
+      <p className="text-[11px] text-gray-500 dark:text-gray-400 whitespace-nowrap">
+        <span className="mr-0.5">{icon}</span>{label}
+      </p>
+      <p className="text-lg font-bold text-gray-800 dark:text-gray-100 leading-tight truncate max-w-full">
+        {value}
+        {unit && <span className="text-xs font-medium text-gray-400 dark:text-gray-500 ml-0.5">{unit}</span>}
+      </p>
     </div>
   );
 }
 
-// ─── 스트릭 캘린더 (GitHub 잔디 스타일) — 요일·날짜 정합성 수정 ─
+// ─── 이전 기간 대비 증감 배지 (화살표 + 숫자로 표시해 색에만 의존하지 않음) ─
+function DeltaBadge({ current, prev, prevLabel }: { current: number; prev: number; prevLabel: string }) {
+  let text: string;
+  let tone: string;
+  if (prev === 0) {
+    text = current > 0 ? "새 기록" : "기록 없음";
+    tone = current > 0
+      ? "bg-[#E6F0E6] text-[#2F6B33] dark:bg-[#6BA368]/15 dark:text-[#8FCB8B]"
+      : "bg-[#F0EDE7] text-gray-500 dark:bg-white/10 dark:text-gray-400";
+  } else {
+    const pct = Math.round(((current - prev) / prev) * 100);
+    if (pct > 0) {
+      text = `▲ ${pct}%`;
+      tone = "bg-[#E6F0E6] text-[#2F6B33] dark:bg-[#6BA368]/15 dark:text-[#8FCB8B]";
+    } else if (pct < 0) {
+      text = `▼ ${Math.abs(pct)}%`;
+      tone = "bg-[#F6E9E4] text-[#A4513A] dark:bg-[#C0583F]/15 dark:text-[#E39A84]";
+    } else {
+      text = "– 0%";
+      tone = "bg-[#F0EDE7] text-gray-500 dark:bg-white/10 dark:text-gray-400";
+    }
+  }
+  return (
+    <div className="text-right shrink-0">
+      <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums ${tone}`}>{text}</span>
+      <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+        {prevLabel} {prev.toLocaleString()}p
+      </p>
+    </div>
+  );
+}
+
+// ─── 스트릭 캘린더 (GitHub 잔디 스타일, 카드 너비에 맞춰 늘어남) ─
+const STREAK_WEEKS = 15;
+
 function getStreakColor(pages: number): string {
-  if (pages === 0) return "var(--streak-empty)";
-  if (pages <= 50) return "#8DC18C";   // 1~50p
-  if (pages <= 100) return "#5B8C5A"; // 51~100p
-  return "#2D4A2E";                    // 101p+
+  if (pages <= 0)   return "var(--streak-empty)";
+  if (pages <= 50)  return "var(--streak-1)"; // 1~50p
+  if (pages <= 100) return "var(--streak-2)"; // 51~100p
+  return "var(--streak-3)";                   // 101p+
 }
 
 function StreakCalendar({ pagesByDate }: { pagesByDate: Map<string, number> }) {
   const today = new Date();
   const todayStr = toLocalDateStr(today);
-  const dayOfWeek = today.getDay(); // 0=일, 6=토
 
-  // 오늘이 속한 주의 일요일에서 14주 전 일요일부터 시작 → 15열(주) × 7행(요일) 그리드
+  // 오늘이 속한 주의 일요일에서 14주 전 일요일부터 시작 → 15열(주) × 7행(요일)
   const startDate = new Date(today);
-  startDate.setDate(today.getDate() - dayOfWeek - 14 * 7);
+  startDate.setDate(today.getDate() - today.getDay() - (STREAK_WEEKS - 1) * 7);
   startDate.setHours(0, 0, 0, 0);
 
-  const weeks: Array<Array<{ date: string; pages: number } | null>> = [];
-  for (let w = 0; w < 15; w++) {
-    const week: Array<{ date: string; pages: number } | null> = [];
-    for (let d = 0; d < 7; d++) {
-      const date = new Date(startDate);
-      date.setDate(startDate.getDate() + w * 7 + d);
-      const dateStr = toLocalDateStr(date);
-      week.push(dateStr > todayStr ? null : { date: dateStr, pages: pagesByDate.get(dateStr) ?? 0 });
-    }
-    weeks.push(week);
+  const cells: Array<{ date: string; pages: number } | null> = [];
+  let activeDays = 0;
+  for (let i = 0; i < STREAK_WEEKS * 7; i++) {
+    const date = new Date(startDate);
+    date.setDate(startDate.getDate() + i);
+    const dateStr = toLocalDateStr(date);
+    if (dateStr > todayStr) { cells.push(null); continue; }
+    const pages = pagesByDate.get(dateStr) ?? 0;
+    if (pages > 0) activeDays++;
+    cells.push({ date: dateStr, pages });
   }
 
-  const DAY_LABELS = ["일", "월", "화", "수", "목", "금", "토"];
+  // 요일 레이블은 월·수·금만 표시해 덜 복잡하게
+  const DAY_LABELS = ["", "월", "", "수", "", "금", ""];
 
   return (
-    <div className="bg-white dark:bg-[#242B24] rounded-2xl p-4 border border-gray-100 dark:border-gray-800">
-      <h3 className="font-bold text-gray-800 dark:text-gray-100 text-sm mb-3">🌿 독서 스트릭</h3>
-      <div className="flex gap-1">
-        {/* 요일 레이블 */}
-        <div className="flex flex-col gap-1 mr-1">
-          {DAY_LABELS.map((d) => (
-            <div key={d} className="w-3 h-3 flex items-center justify-center text-[8px] text-gray-300 dark:text-gray-600">
-              {d}
-            </div>
-          ))}
-        </div>
-        {/* 잔디 셀 — 열=주차, 행=요일 */}
-        {weeks.map((week, wi) => (
-          <div key={wi} className="flex flex-col gap-1">
-            {week.map((day, di) =>
-              day === null ? (
-                <div key={`f-${di}`} className="w-3 h-3 rounded-sm" />
-              ) : (
-                <div
-                  key={day.date}
-                  title={day.pages > 0 ? `${day.date} (${day.pages}p)` : day.date}
-                  className="w-3 h-3 rounded-sm transition-colors"
-                  style={{ backgroundColor: getStreakColor(day.pages) }}
-                />
-              )
-            )}
+    <div className={CARD}>
+      <div className="flex items-baseline justify-between mb-3">
+        <h3 className={TITLE}>🌿 독서 스트릭</h3>
+        <p className="text-[11px] text-gray-500 dark:text-gray-400">
+          최근 {STREAK_WEEKS}주 중 <span className="font-semibold text-gray-700 dark:text-gray-200">{activeDays}일</span> 읽음
+        </p>
+      </div>
+      <div
+        className="grid gap-[3px]"
+        style={{
+          gridTemplateColumns: `auto repeat(${STREAK_WEEKS}, minmax(0, 1fr))`,
+          gridTemplateRows: "repeat(7, auto)",
+          gridAutoFlow: "column",
+        }}
+      >
+        {DAY_LABELS.map((d, i) => (
+          <div key={`label-${i}`} className="pr-1 text-[9px] leading-none flex items-center text-gray-400 dark:text-gray-500">
+            {d}
           </div>
         ))}
+        {cells.map((day, i) =>
+          day === null ? (
+            <div key={`future-${i}`} className="aspect-square" />
+          ) : (
+            <div
+              key={day.date}
+              title={day.pages > 0 ? `${day.date} · ${day.pages}p` : day.date}
+              className="aspect-square rounded-[3px]"
+              style={{ backgroundColor: getStreakColor(day.pages) }}
+            />
+          )
+        )}
       </div>
-      <div className="flex items-center gap-3 mt-2">
-        <p className="text-xs text-gray-400 dark:text-gray-600">최근 15주 독서 기록</p>
-        <div className="flex items-center gap-1.5 ml-auto">
-          <div className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: "#8DC18C" }} />
-          <span className="text-[9px] text-gray-400 dark:text-gray-600">~50p</span>
-          <div className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: "#5B8C5A" }} />
-          <span className="text-[9px] text-gray-400 dark:text-gray-600">~100p</span>
-          <div className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: "#2D4A2E" }} />
-          <span className="text-[9px] text-gray-400 dark:text-gray-600">101p+</span>
-        </div>
+      <div className="flex items-center justify-end gap-1.5 mt-3 text-[10px] text-gray-500 dark:text-gray-400">
+        {[
+          { color: "var(--streak-1)", label: "1–50p" },
+          { color: "var(--streak-2)", label: "51–100p" },
+          { color: "var(--streak-3)", label: "101p+" },
+        ].map((s) => (
+          <span key={s.label} className="flex items-center gap-1 ml-1.5">
+            <span className="w-2.5 h-2.5 rounded-[3px]" style={{ backgroundColor: s.color }} />
+            {s.label}
+          </span>
+        ))}
       </div>
     </div>
   );
 }
 
-// ─── 기간별 통계 타입 ────────────────────────────────────
-type Period = "daily" | "weekly" | "monthly" | "yearly";
-
 // ─── 통계 탭 메인 ────────────────────────────────────────
 interface Props {
   userId: string;
-  gold: number;
   streak: number;
 }
 
-export function StatsTab({ userId, gold, streak }: Props) {
+export function StatsTab({ userId, streak }: Props) {
   const supabase = getSupabaseBrowserClient();
   const [books, setBooks] = useState<Book[]>([]);
   const [logs, setLogs] = useState<ReadingLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const [period, setPeriod] = useState<Period>("daily");
+  // 차트에서 누른 막대의 인덱스 (null이면 기간 전체)
+  const [selectedBar, setSelectedBar] = useState<number | null>(null);
+  const [showAllRanking, setShowAllRanking] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -170,10 +229,17 @@ export function StatsTab({ userId, gold, streak }: Props) {
   }
   function getPages(dateStr: string) { return pagesByDate.get(dateStr) || 0; }
 
+  const booksById = new Map(books.map((b) => [b.id, b]));
+  function bookTitle(key: string) {
+    return booksById.get(key)?.title ?? "(삭제된 책)";
+  }
+
   const today      = new Date();
   const todayStr   = toLocalDateStr(today);
   const todayYear  = today.getFullYear();
   const todayMonth = today.getMonth(); // 0-based
+  const ym = (y: number, m0: number) => `${y}-${String(m0 + 1).padStart(2, "0")}`;
+  const ymd = (y: number, m0: number, d: number) => `${ym(y, m0)}-${String(d).padStart(2, "0")}`;
 
   // ── 이번 주 월요일 계산 (월~일 기준) ────────────────────
   const dow         = today.getDay();              // 0=일, 6=토
@@ -182,120 +248,103 @@ export function StatsTab({ userId, gold, streak }: Props) {
   thisMonday.setDate(today.getDate() - daysFromMon);
   thisMonday.setHours(0, 0, 0, 0);
 
-  // ── 책별 고유 색상 팔레트 (색상환 전체 분포 + 밝기 변화로 명확한 구분) ─
-  const BOOK_PALETTE = [
-    "#E05656", // 레드
-    "#4A9EE0", // 스카이 블루
-    "#3DBF72", // 에메랄드 그린
-    "#F09030", // 오렌지
-    "#9B5DE5", // 바이올렛
-    "#00BBBB", // 틸
-    "#C8A800", // 골든 옐로우
-    "#E0569A", // 핑크
-    "#2E8B57", // 다크 그린
-    "#5B78D4", // 인디고
-  ];
-
-  // ── 책 메타데이터 맵 (책별 색상·제목) ────────────────────
-  const DELETED_KEY = "__deleted__";
-  const bookMeta = new Map<string, { color: string; title: string }>();
-  bookMeta.set(DELETED_KEY, { color: "#9E9E9E", title: "(삭제된 책)" });
-  // 등장 순서대로 팔레트 색상 할당
-  let paletteIdx = 0;
-  for (const log of logs) {
-    const key = log.book_id ?? DELETED_KEY;
-    if (!bookMeta.has(key)) {
-      const book = books.find((b) => b.id === key);
-      bookMeta.set(key, {
-        color: book
-          ? BOOK_PALETTE[paletteIdx++ % BOOK_PALETTE.length]
-          : "#9E9E9E",
-        title: book ? book.title : "(삭제된 책)",
-      });
-    }
-  }
-
-  // ── 스택 차트 빌더 ───────────────────────────────────────
-  function buildStacked(
-    groups: Array<{ label: string; dates: string[] }>
-  ): { data: StackedBar[]; bookIds: string[] } {
-    const dateSets = groups.map((g) => new Set(g.dates));
-
-    // 해당 기간에 등장하는 책 ID 수집
-    const bookIdsSet = new Set<string>();
-    for (const log of logs) {
-      const key = log.book_id ?? DELETED_KEY;
-      for (const s of dateSets) {
-        if (s.has(log.date)) { bookIdsSet.add(key); break; }
-      }
-    }
-    const bookIds = Array.from(bookIdsSet);
-
-    const data = groups.map(({ label }, gi) => {
-      const ds = dateSets[gi];
-      const row: StackedBar = { label };
-      for (const bid of bookIds) {
-        row[bid] = logs
-          .filter((l) => (l.book_id ?? DELETED_KEY) === bid && ds.has(l.date))
-          .reduce((s, l) => s + l.pages_read, 0);
-      }
-      return row;
-    });
-
-    return { data, bookIds };
-  }
-
   // ── 기간별 날짜 그룹 정의 ────────────────────────────────
   const DAY_LABELS_MON_SUN = ["월", "화", "수", "목", "금", "토", "일"];
 
   // 오늘 기준 최근 7일 (일별)
-  const dailyGroups = Array.from({ length: 7 }, (_, i) => {
+  const dailyGroups: DateGroup[] = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(today); d.setDate(today.getDate() - (6 - i));
-    const label = i === 6 ? "오늘" : i === 5 ? "어제" : `${d.getMonth() + 1}/${d.getDate()}`;
-    return { label, dates: [toLocalDateStr(d)] };
+    const md = `${d.getMonth() + 1}/${d.getDate()}`;
+    const label = i === 6 ? "오늘" : i === 5 ? "어제" : md;
+    const fullLabel = i === 6 ? "오늘" : i === 5 ? "어제" : `${d.getMonth() + 1}월 ${d.getDate()}일`;
+    return { label, fullLabel, dates: [toLocalDateStr(d)] };
   });
 
   // 이번 주 월~일
-  const weeklyGroups = Array.from({ length: 7 }, (_, i) => {
+  const weeklyGroups: DateGroup[] = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(thisMonday); d.setDate(thisMonday.getDate() + i);
-    return { label: DAY_LABELS_MON_SUN[i], dates: [toLocalDateStr(d)] };
+    return {
+      label: DAY_LABELS_MON_SUN[i],
+      fullLabel: `${DAY_LABELS_MON_SUN[i]}요일 (${d.getMonth() + 1}/${d.getDate()})`,
+      dates: [toLocalDateStr(d)],
+    };
   });
 
-  // 이번 달 주차별 (1~4주)
+  // 이번 달 주차별 — 1주=1~7일 … 29일 이후는 5주차
   const daysInMonth = new Date(todayYear, todayMonth + 1, 0).getDate();
-  const monthlyGroups = Array.from({ length: 4 }, (_, w) => {
+  const monthlyGroups: DateGroup[] = Array.from({ length: Math.ceil(daysInMonth / 7) }, (_, w) => {
     const start = w * 7 + 1;
     const end   = Math.min((w + 1) * 7, daysInMonth);
     const dates: string[] = [];
-    for (let d = start; d <= end; d++) {
-      dates.push(`${todayYear}-${String(todayMonth + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
-    }
-    return { label: `${w + 1}주`, dates };
+    for (let d = start; d <= end; d++) dates.push(ymd(todayYear, todayMonth, d));
+    return { label: `${w + 1}주`, fullLabel: `${w + 1}주차 (${start}–${end}일)`, dates };
   });
 
   // 올해 월별
-  const yearlyGroups = Array.from({ length: 12 }, (_, m) => {
+  const yearlyGroups: DateGroup[] = Array.from({ length: 12 }, (_, m) => {
     const daysInM = new Date(todayYear, m + 1, 0).getDate();
     const dates: string[] = [];
-    for (let d = 1; d <= daysInM; d++) {
-      dates.push(`${todayYear}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
-    }
-    return { label: `${m + 1}월`, dates };
+    for (let d = 1; d <= daysInM; d++) dates.push(ymd(todayYear, m, d));
+    return { label: `${m + 1}월`, fullLabel: `${m + 1}월`, dates };
   });
 
-  const stackedByPeriod = {
-    daily:   buildStacked(dailyGroups),
-    weekly:  buildStacked(weeklyGroups),
-    monthly: buildStacked(monthlyGroups),
-    yearly:  buildStacked(yearlyGroups),
+  const groupsByPeriod: Record<Period, DateGroup[]> = {
+    daily: dailyGroups, weekly: weeklyGroups, monthly: monthlyGroups, yearly: yearlyGroups,
   };
 
-  // ── 기간별 합계 (요약 카드용) ────────────────────────────
+  // 그룹(막대)마다 책별 페이지를 집계한다
+  function buildPeriod(groups: DateGroup[]) {
+    const dateToGroup = new Map<string, number>();
+    groups.forEach((g, gi) => g.dates.forEach((d) => dateToGroup.set(d, gi)));
+    const byGroup = groups.map(() => new Map<string, number>());
+    for (const log of logs) {
+      const gi = dateToGroup.get(log.date);
+      if (gi === undefined) continue;
+      const key = log.book_id ?? DELETED_KEY;
+      byGroup[gi].set(key, (byGroup[gi].get(key) ?? 0) + log.pages_read);
+    }
+    const bars = groups.map((g, gi) => {
+      let pages = 0;
+      for (const p of byGroup[gi].values()) pages += p;
+      return { label: g.label, pages };
+    });
+    return { bars, byGroup };
+  }
+
+  const activeGroups = groupsByPeriod[period];
+  const activeData   = buildPeriod(activeGroups);
+  const hasChartData = activeData.bars.some((b) => b.pages > 0);
+  const barIdx = selectedBar !== null && selectedBar < activeGroups.length ? selectedBar : null;
+
+  // 책별 순위 — 선택한 막대(없으면 기간 전체)를 읽은 페이지가 많은 순으로 정렬
+  const rankingMap = new Map<string, number>();
+  for (const m of barIdx !== null ? [activeData.byGroup[barIdx]] : activeData.byGroup) {
+    for (const [key, pages] of m) rankingMap.set(key, (rankingMap.get(key) ?? 0) + pages);
+  }
+  const ranking = Array.from(rankingMap, ([key, pages]) => ({ key, pages, title: bookTitle(key) }))
+    .filter((r) => r.pages > 0)
+    .sort((a, b) => b.pages - a.pages || a.title.localeCompare(b.title, "ko"));
+  const rankingMax   = ranking[0]?.pages ?? 0;
+  const rankingTotal = ranking.reduce((s, r) => s + r.pages, 0);
+  const visibleRanking = showAllRanking ? ranking : ranking.slice(0, RANKING_PREVIEW);
+
+  function changePeriod(p: Period) {
+    setPeriod(p);
+    setSelectedBar(null);
+    setShowAllRanking(false);
+  }
+
+  function toggleBar(idx: number) {
+    setSelectedBar(barIdx === idx ? null : idx);
+    setShowAllRanking(false);
+  }
+
+  // ── 기간별 합계 (헤드라인 숫자용) ────────────────────────
   const todayPages = getPages(todayStr);
   const yesterdayDate = new Date(today); yesterdayDate.setDate(today.getDate() - 1);
   const yesterdayPages = getPages(toLocalDateStr(yesterdayDate));
 
-  // 주간: 이번 주 월~일 vs 지난 주 월~일
+  // 주간: 이번 주 월~오늘 vs 지난 주 월~일
   let weekCurrent = 0, weekPrev = 0;
   for (let i = 0; i < 7; i++) {
     const d = new Date(thisMonday); d.setDate(thisMonday.getDate() + i);
@@ -308,25 +357,18 @@ export function StatsTab({ userId, gold, streak }: Props) {
   }
 
   // 월간
-  let monthCurrent = 0, monthPrev = 0;
-  for (let d = 1; d <= daysInMonth; d++) {
-    monthCurrent += getPages(`${todayYear}-${String(todayMonth + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
-  }
-  const prevMonth      = todayMonth === 0 ? 11 : todayMonth - 1;
-  const prevMonthYear  = todayMonth === 0 ? todayYear - 1 : todayYear;
-  const daysInPrevMonth = new Date(prevMonthYear, prevMonth + 1, 0).getDate();
-  for (let d = 1; d <= daysInPrevMonth; d++) {
-    monthPrev += getPages(`${prevMonthYear}-${String(prevMonth + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
-  }
-
-  // 연간
-  let yearCurrent = 0, yearPrev = 0;
+  const thisYm = ym(todayYear, todayMonth);
+  const prevMonth     = todayMonth === 0 ? 11 : todayMonth - 1;
+  const prevMonthYear = todayMonth === 0 ? todayYear - 1 : todayYear;
+  const prevYm = ym(prevMonthYear, prevMonth);
+  let monthCurrent = 0, monthPrev = 0, yearCurrent = 0, yearPrev = 0;
   for (const log of logs) {
-    if (log.date.startsWith(`${todayYear}-`))     yearCurrent += log.pages_read;
-    if (log.date.startsWith(`${todayYear - 1}-`)) yearPrev    += log.pages_read;
+    if (log.date.startsWith(`${thisYm}-`))        monthCurrent += log.pages_read;
+    if (log.date.startsWith(`${prevYm}-`))        monthPrev    += log.pages_read;
+    if (log.date.startsWith(`${todayYear}-`))     yearCurrent  += log.pages_read;
+    if (log.date.startsWith(`${todayYear - 1}-`)) yearPrev     += log.pages_read;
   }
 
-  // 활성 기간에 따른 요약 카드 데이터
   const periodConfig: Record<Period, {
     current: number; prev: number; currentLabel: string; prevLabel: string;
   }> = {
@@ -335,27 +377,29 @@ export function StatsTab({ userId, gold, streak }: Props) {
     monthly: { current: monthCurrent, prev: monthPrev,      currentLabel: "이번 달", prevLabel: "지난 달" },
     yearly:  { current: yearCurrent,  prev: yearPrev,       currentLabel: "올해",    prevLabel: "작년" },
   };
-  const active        = periodConfig[period];
-  const activeStacked = stackedByPeriod[period];
-  const changePct = active.prev > 0
-    ? Math.round(((active.current - active.prev) / active.prev) * 100)
-    : active.current > 0 ? null : 0;
+  const active = periodConfig[period];
+  const periodScope = PERIOD_TABS.find((t) => t.id === period)!.scope;
 
-  // ── 장르 분포 ───────────────────────────────────────────
-  const genreData: GenreData[] = Object.entries(GENRE_INFO).map(([key, info]) => {
-    const pages = logs
-      .filter((l) => l.genre === key)
-      .reduce((s, l) => s + l.pages_read, 0);
-    return { name: info.stat, value: pages, color: info.color };
-  }).filter((d) => d.value > 0);
+  // ── 장르 분포 (많이 읽은 순) ─────────────────────────────
+  const genreRows = (Object.entries(GENRE_INFO) as Array<[Genre, (typeof GENRE_INFO)[Genre]]>)
+    .map(([key, info]) => ({
+      key,
+      label: info.label,
+      stat: info.stat,
+      color: info.color,
+      pages: logs.filter((l) => l.genre === key).reduce((s, l) => s + l.pages_read, 0),
+    }))
+    .filter((g) => g.pages > 0)
+    .sort((a, b) => b.pages - a.pages);
+  const genreTotal = genreRows.reduce((s, g) => s + g.pages, 0);
 
-  // ── 월별 완독 그룹 ───────────────────────────────────────
+  // ── 월별 완독 그룹 (완독 시각을 로컬 날짜로 변환해 월을 구함) ─
   const monthGroups: MonthGroup[] = (() => {
     const map = new Map<string, Book[]>();
     books
       .filter((b) => b.status === "complete" && b.completed_at)
       .forEach((b) => {
-        const month = b.completed_at!.slice(0, 7);
+        const month = toLocalDateStr(new Date(b.completed_at!)).slice(0, 7);
         if (!map.has(month)) map.set(month, []);
         map.get(month)!.push(b);
       });
@@ -364,155 +408,209 @@ export function StatsTab({ userId, gold, streak }: Props) {
       .map(([month, monthBooks]) => ({
         month,
         label: `${month.slice(0, 4)}년 ${parseInt(month.slice(5))}월`,
-        books: monthBooks,
+        books: monthBooks.sort((a, b) => b.completed_at!.localeCompare(a.completed_at!)),
       }));
   })();
 
   return (
     <div className="flex flex-col gap-4">
-      {/* ── 요약 카드 ── */}
-      <div className="grid grid-cols-2 gap-3">
-        <SummaryCard icon="🔥" label="연속 독서" value={`${streak}일`}
-          bg="bg-[#F5EDE0] dark:bg-[#3A2E1A]/20" />
-        <SummaryCard icon="🪙" label="보유 골드" value={`${gold.toLocaleString()}G`}
-          bg="bg-[#F5EDE0] dark:bg-[#3A2E1A]/20" />
-        <SummaryCard icon="📚" label="완독한 책" value={`${completedBooks}권`}
-          bg="bg-[#EEF4EE] dark:bg-[#2D4A2E]/20" />
-        <SummaryCard icon="⏱️" label="평균 완독 기간"
-          value={avgCompletionDays !== null ? `${avgCompletionDays}일` : "-"}
-          bg="bg-[#EEF4EE] dark:bg-[#2D4A2E]/20" />
+      {/* ── 요약 지표 ── */}
+      <div className={`${CARD} !px-2 !py-3 grid grid-cols-4 divide-x divide-gray-100 dark:divide-white/10`}>
+        <StatTile icon="🔥" label="연속 독서" value={`${streak}`} unit="일" />
+        <StatTile icon="📚" label="완독" value={`${completedBooks}`} unit="권" />
+        <StatTile icon="📄" label="총 페이지" value={totalPages.toLocaleString()} unit="p" />
+        <StatTile icon="⏱️" label="평균 완독"
+          value={avgCompletionDays !== null ? `${avgCompletionDays}` : "-"}
+          unit={avgCompletionDays !== null ? "일" : undefined} />
       </div>
 
-      {/* ── 독서량 차트 ── */}
-      <div className="bg-white dark:bg-[#242B24] rounded-2xl p-4 border border-gray-100 dark:border-gray-800">
-        {/* 헤더 + 탭 */}
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="font-bold text-gray-800 dark:text-gray-100 text-sm">📊 독서량</h3>
-          <div className="flex gap-1">
-            {(["daily", "weekly", "monthly", "yearly"] as Period[]).map((p) => (
+      {/* ── 독서량 ── */}
+      <div className={CARD}>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className={TITLE}>📊 독서량</h3>
+          <div className="flex p-0.5 rounded-lg bg-[#F0EDE7] dark:bg-white/5">
+            {PERIOD_TABS.map((t) => (
               <button
-                key={p}
-                onClick={() => setPeriod(p)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                  period === p
-                    ? "bg-[#3D5A3E] text-white"
-                    : "text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-400"
+                key={t.id}
+                onClick={() => changePeriod(t.id)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                  period === t.id
+                    ? "bg-white dark:bg-[#3D5A3E] text-[#3D5A3E] dark:text-white shadow-sm"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
                 }`}
               >
-                {p === "daily" ? "오늘" : p === "weekly" ? "주간" : p === "monthly" ? "월간" : "연간"}
+                {t.label}
               </button>
             ))}
           </div>
         </div>
 
-        {/* 기간 요약 — 현재 페이지 + 증감률 */}
-        <div className="flex gap-2 mb-3">
-          <div className="flex-1 bg-[#EEF3EE] dark:bg-[#3D5A3E]/20 rounded-xl px-3 py-2">
-            <p className="text-[10px] text-gray-500 dark:text-gray-400 mb-0.5">{active.currentLabel}</p>
-            <p className="text-lg font-bold text-gray-800 dark:text-gray-100">
+        {/* 헤드라인 숫자 + 이전 기간 대비 */}
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <p className="text-xs text-gray-500 dark:text-gray-400">{active.currentLabel} 읽은 페이지</p>
+            <p className="text-3xl font-bold text-gray-800 dark:text-gray-100 leading-tight">
               {active.current.toLocaleString()}
-              <span className="text-xs font-normal ml-0.5">p</span>
+              <span className="text-base font-medium text-gray-400 dark:text-gray-500 ml-0.5">p</span>
             </p>
           </div>
-          <div className="flex-1 bg-gray-50 dark:bg-gray-800/50 rounded-xl px-3 py-2">
-            <p className="text-[10px] text-gray-500 dark:text-gray-400 mb-0.5">{active.prevLabel} 대비</p>
-            {changePct === null ? (
-              <p className="text-lg font-bold text-gray-400">-</p>
-            ) : changePct > 0 ? (
-              <p className="text-lg font-bold text-green-500">↑ {changePct}%</p>
-            ) : changePct < 0 ? (
-              <p className="text-lg font-bold text-red-400">↓ {Math.abs(changePct)}%</p>
-            ) : (
-              <p className="text-lg font-bold text-gray-400">→ 0%</p>
-            )}
-            <p className="text-[10px] text-gray-400 dark:text-gray-600">{active.prev.toLocaleString()}p</p>
-          </div>
+          <DeltaBadge current={active.current} prev={active.prev} prevLabel={active.prevLabel} />
         </div>
 
-        {/* 스택 막대 차트 (책별 색상 구분) */}
-        {activeStacked.bookIds.length === 0 ? (
-          <p className="text-xs text-gray-400 text-center py-6">아직 기록이 없습니다</p>
-        ) : (
-          <>
-            <ResponsiveContainer width="100%" height={120}>
-              <BarChart data={activeStacked.data} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
-                <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#888" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 10, fill: "#888" }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{ borderRadius: 8, border: "none", fontSize: 12, boxShadow: "0 2px 8px rgba(0,0,0,0.1)" }}
-                  formatter={(v, key) => [
-                    `${v}p`,
-                    typeof key === "string" ? (bookMeta.get(key)?.title ?? key) : "독서량",
-                  ]}
+        {/* 막대 차트 — 한 가지 색, 누른 막대만 진하게 */}
+        <div className="h-40 mt-4 relative">
+          {hasChartData ? (
+            <>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={activeData.bars}
+                margin={{ top: 4, right: 0, left: 0, bottom: 0 }}
+                barCategoryGap="25%"
+                accessibilityLayer={false}
+              >
+                <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+                <XAxis
+                  dataKey="label" interval={0} axisLine={false} tickLine={false}
+                  tick={{ fontSize: period === "yearly" ? 10 : 11, fill: "var(--chart-axis)" }}
                 />
-                {activeStacked.bookIds.map((bid, i) => (
-                  <Bar
-                    key={bid}
-                    dataKey={bid}
-                    stackId="s"
-                    fill={bookMeta.get(bid)?.color ?? "#5B8C5A"}
-                    radius={i === activeStacked.bookIds.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]}
-                  />
-                ))}
+                <YAxis
+                  width={Y_AXIS_WIDTH} allowDecimals={false} tickCount={4} axisLine={false} tickLine={false}
+                  tick={{ fontSize: 10, fill: "var(--chart-axis)" }}
+                />
+                <Bar dataKey="pages" radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false}>
+                  {activeData.bars.map((b, i) => (
+                    <Cell
+                      key={b.label}
+                      fill="var(--chart-bar)"
+                      fillOpacity={barIdx === null || barIdx === i ? 1 : 0.3}
+                    />
+                  ))}
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
-            {/* 책 범례 (2권 이상일 때만 표시) */}
-            {activeStacked.bookIds.length > 1 && (
-              <div className="flex flex-wrap gap-2 mt-2 pt-2 border-t border-gray-100 dark:border-gray-800">
-                {activeStacked.bookIds.map((bid) => (
-                  <div key={bid} className="flex items-center gap-1">
-                    <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: bookMeta.get(bid)?.color }} />
-                    <span className="text-[10px] text-gray-500 dark:text-gray-400 truncate max-w-[80px]">
-                      {bookMeta.get(bid)?.title}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-
-        {/* 누적 요약 */}
-        <div className="flex items-center justify-center gap-3 mt-2 pt-2 border-t border-gray-100 dark:border-gray-800">
-          <span className="text-[11px] text-gray-400 dark:text-gray-500">
-            📄 총 <span className="font-semibold text-gray-600 dark:text-gray-300">{totalPages.toLocaleString()}p</span>
-          </span>
+            {/* 막대 선택 — 열마다 투명 버튼을 겹쳐 둔다. 열 전체(축 레이블 포함)가 터치 영역이라
+                작은 막대도 쉽게 누를 수 있고, Recharts 내부 hover 상태에 의존하지 않아 첫 탭부터 동작한다. */}
+            <div className="absolute inset-y-0 right-0 flex" style={{ left: Y_AXIS_WIDTH }}>
+              {activeData.bars.map((b, i) => (
+                <button
+                  key={b.label}
+                  type="button"
+                  onClick={() => toggleBar(i)}
+                  aria-pressed={barIdx === i}
+                  aria-label={`${activeGroups[i].fullLabel} ${b.pages}페이지`}
+                  className={`flex-1 rounded-md cursor-pointer transition-colors hover:bg-[var(--chart-cursor)] focus-visible:outline-2 focus-visible:outline-[var(--chart-bar)] ${
+                    barIdx === i ? "bg-[var(--chart-cursor)]" : ""
+                  }`}
+                />
+              ))}
+            </div>
+            </>
+          ) : (
+            <div className="h-full flex items-center justify-center rounded-xl bg-[#F7F5F1] dark:bg-white/5">
+              <p className="text-xs text-gray-400">{periodScope} 기록이 없어요</p>
+            </div>
+          )}
         </div>
+
+        {/* 책별 순위 */}
+        {hasChartData && (
+          <div className="mt-4 pt-3 border-t border-gray-100 dark:border-white/10">
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <p className="text-xs font-semibold text-gray-700 dark:text-gray-200">
+                {barIdx !== null ? activeGroups[barIdx].fullLabel : periodScope} · 책별 독서량
+                {rankingTotal > 0 && (
+                  <span className="font-normal text-gray-400 dark:text-gray-500 ml-1">
+                    {rankingTotal.toLocaleString()}p
+                  </span>
+                )}
+              </p>
+              {barIdx !== null ? (
+                <button
+                  onClick={() => { setSelectedBar(null); setShowAllRanking(false); }}
+                  className="text-[11px] font-medium text-[#3D5A3E] dark:text-[#8FCB8B] shrink-0"
+                >
+                  {periodScope} 전체 보기
+                </button>
+              ) : (
+                <span className="text-[11px] text-gray-400 dark:text-gray-500 shrink-0">막대를 누르면 그 기간만 보여요</span>
+              )}
+            </div>
+
+            {ranking.length === 0 ? (
+              <p className="text-xs text-gray-400 text-center py-3">이 기간엔 기록이 없어요</p>
+            ) : (
+              <ol className="flex flex-col gap-2.5">
+                {visibleRanking.map((r, i) => (
+                  <li key={r.key} className="flex items-center gap-2.5">
+                    <span className={`w-4 text-center text-xs font-bold tabular-nums ${
+                      i === 0 ? "text-[#3D5A3E] dark:text-[#8FCB8B]" : "text-gray-400 dark:text-gray-500"
+                    }`}>
+                      {i + 1}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="text-[13px] text-gray-700 dark:text-gray-200 truncate">{r.title}</p>
+                        <span className="text-xs font-semibold tabular-nums text-gray-700 dark:text-gray-200 shrink-0">
+                          {r.pages.toLocaleString()}p
+                        </span>
+                      </div>
+                      <div className={`mt-1 h-1.5 rounded-full overflow-hidden ${TRACK}`}>
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${(r.pages / rankingMax) * 100}%`, backgroundColor: "var(--chart-bar)" }}
+                        />
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {ranking.length > RANKING_PREVIEW && (
+              <button
+                onClick={() => setShowAllRanking((v) => !v)}
+                className="w-full mt-3 text-[11px] font-medium text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+              >
+                {showAllRanking ? "접기" : `${ranking.length - RANKING_PREVIEW}권 더 보기`}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ── 장르 분포 ── */}
-      <div className="bg-white dark:bg-[#242B24] rounded-2xl p-4 border border-gray-100 dark:border-gray-800">
-        <h3 className="font-bold text-gray-800 dark:text-gray-100 text-sm mb-4">🎨 장르 분포</h3>
-        {genreData.length === 0 ? (
-          <p className="text-xs text-gray-400 text-center py-4">아직 기록이 없습니다</p>
+      <div className={CARD}>
+        <div className="flex items-baseline justify-between mb-3">
+          <h3 className={TITLE}>🎨 장르 분포</h3>
+          {genreTotal > 0 && (
+            <p className="text-[11px] text-gray-500 dark:text-gray-400">전체 {genreTotal.toLocaleString()}p</p>
+          )}
+        </div>
+        {genreRows.length === 0 ? (
+          <p className="text-xs text-gray-400 text-center py-4">아직 기록이 없어요</p>
         ) : (
-          <div className="flex items-center gap-4">
-            <PieChart width={110} height={110}>
-              <Pie data={genreData} cx={50} cy={50} innerRadius={28} outerRadius={50}
-                dataKey="value" paddingAngle={2}>
-                {genreData.map((entry, i) => (
-                  <Cell key={i} fill={entry.color} />
-                ))}
-              </Pie>
-            </PieChart>
-            <div className="flex-1 flex flex-col gap-2">
-              {genreData.map((d) => {
-                const total = genreData.reduce((s, x) => s + x.value, 0);
-                const pct = total > 0 ? Math.round((d.value / total) * 100) : 0;
-                return (
-                  <div key={d.name}>
-                    <div className="flex justify-between text-xs mb-0.5">
-                      <span className="text-gray-600 dark:text-gray-400">{d.name}</span>
-                      <span className="font-medium" style={{ color: d.color }}>{pct}%</span>
-                    </div>
-                    <div className="h-1.5 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
-                      <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: d.color }} />
-                    </div>
+          <ul className="flex flex-col gap-3">
+            {genreRows.map((g) => {
+              const pct = Math.round((g.pages / genreTotal) * 100);
+              return (
+                <li key={g.key}>
+                  <div className="flex items-baseline justify-between gap-2 mb-1">
+                    <span className="flex items-center gap-1.5 text-[13px] text-gray-700 dark:text-gray-200">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: g.color }} />
+                      {g.label}
+                      <span className="text-[11px] text-gray-400 dark:text-gray-500">{g.stat}</span>
+                    </span>
+                    <span className="text-xs tabular-nums text-gray-500 dark:text-gray-400 shrink-0">
+                      <span className="font-semibold text-gray-700 dark:text-gray-200">{pct}%</span>
+                      {" · "}{g.pages.toLocaleString()}p
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                  <div className={`h-1.5 rounded-full overflow-hidden ${TRACK}`}>
+                    <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: g.color }} />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
 
@@ -520,49 +618,55 @@ export function StatsTab({ userId, gold, streak }: Props) {
       <StreakCalendar pagesByDate={pagesByDate} />
 
       {/* ── 월별 완독 목록 ── */}
-      <div className="bg-white dark:bg-[#242B24] rounded-2xl p-4 border border-gray-100 dark:border-gray-800">
-        <h3 className="font-bold text-gray-800 dark:text-gray-100 text-sm mb-3">📅 월별 완독 목록</h3>
+      <div className={CARD}>
+        <h3 className={`${TITLE} mb-3`}>📅 월별 완독 목록</h3>
         {monthGroups.length === 0 ? (
-          <p className="text-xs text-gray-400 text-center py-4">완독한 책이 없습니다</p>
+          <p className="text-xs text-gray-400 text-center py-4">완독한 책이 없어요</p>
         ) : (
           <div className="flex flex-col gap-2">
-            {monthGroups.map((group) => (
-              <div key={group.month}>
-                <button
-                  onClick={() => setSelectedMonth(selectedMonth === group.month ? null : group.month)}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm transition-colors ${
-                    selectedMonth === group.month
-                      ? "bg-[#EEF3EE] dark:bg-[#3D5A3E]/20 border border-[#9ABA9A] dark:border-[#3D5A3E]/30"
-                      : "bg-gray-50 dark:bg-gray-800 border border-gray-100 dark:border-gray-700"
-                  }`}
-                >
-                  <span className="font-medium text-gray-700 dark:text-gray-300">{group.label}</span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-gray-400">{group.books.length}권</span>
-                    <span className="text-gray-400">{selectedMonth === group.month ? "▲" : "▼"}</span>
-                  </div>
-                </button>
-                {selectedMonth === group.month && (
-                  <div className="mt-2 flex flex-col gap-2 pl-2">
-                    {group.books.map((book) => {
-                      const info = GENRE_INFO[book.genre];
-                      return (
-                        <div key={book.id} className="flex items-center gap-2 py-1">
-                          <span className="text-base">{info.icon}</span>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-gray-700 dark:text-gray-300 truncate">{book.title}</p>
-                            <p className="text-xs text-gray-400 dark:text-gray-500">{book.author} · {book.total_pages}p</p>
-                          </div>
-                          <span className="text-xs px-2 py-0.5 rounded-full text-white" style={{ backgroundColor: info.color }}>
-                            {info.stat}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ))}
+            {monthGroups.map((group) => {
+              const open = selectedMonth === group.month;
+              return (
+                <div key={group.month}>
+                  <button
+                    onClick={() => setSelectedMonth(open ? null : group.month)}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm transition-colors border ${
+                      open
+                        ? "bg-[#EEF3EE] dark:bg-[#3D5A3E]/20 border-[#9ABA9A] dark:border-[#3D5A3E]/40"
+                        : "bg-[#F7F5F1] dark:bg-white/5 border-gray-100 dark:border-white/10"
+                    }`}
+                  >
+                    <span className="font-medium text-gray-700 dark:text-gray-200">{group.label}</span>
+                    <span className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                      {group.books.length}권
+                      <span className="text-gray-400">{open ? "▲" : "▼"}</span>
+                    </span>
+                  </button>
+                  {open && (
+                    <ul className="mt-2 flex flex-col gap-1 pl-1">
+                      {group.books.map((book) => {
+                        const info = GENRE_INFO[book.genre];
+                        return (
+                          <li key={book.id} className="flex items-center gap-2.5 py-1.5">
+                            <span className="text-base">{info.icon}</span>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-medium text-gray-700 dark:text-gray-200 truncate">{book.title}</p>
+                              <p className="text-xs text-gray-400 dark:text-gray-500 truncate">
+                                {book.author} · {book.total_pages}p
+                              </p>
+                            </div>
+                            <span className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-[#F0EDE7] dark:bg-white/10 text-gray-600 dark:text-gray-300 shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: info.color }} />
+                              {info.label}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

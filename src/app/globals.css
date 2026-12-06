@@ -12,10 +12,29 @@
   --gold: #C4933F;
   --exp: #5B8C5A;
   --streak-empty: #E8E4DD;
+
+  /* 통계 탭 차트 — 라이트/다크 각각 대비를 검증한 값 */
+  --chart-bar: #3D5A3E;
+  --chart-grid: #EEEAE4;
+  --chart-axis: #627362;
+  --chart-cursor: rgba(61, 90, 62, 0.06);
+  /* 잔디 3단계 (1–50p / 51–100p / 101p+): 많이 읽을수록 진하게 */
+  --streak-1: #8DC18C;
+  --streak-2: #5B8C5A;
+  --streak-3: #2D4A2E;
 }
 
 .dark {
   --streak-empty: #2A342A;
+
+  --chart-bar: #6BA368;
+  --chart-grid: #313A31;
+  --chart-axis: #8E9C8E;
+  --chart-cursor: rgba(107, 163, 104, 0.08);
+  /* 다크에서는 많이 읽을수록 밝게 */
+  --streak-1: #43744A;
+  --streak-2: #62A060;
+  --streak-3: #A5D6A0;
 }
 
 body {
