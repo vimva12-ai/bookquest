@@ -540,7 +540,7 @@ function TargetDateModal({
           <input
             type="date"
             value={targetDate}
-            min={new Date().toISOString().slice(0, 10)}
+            min={toLocalDateStr()}
             onChange={(e) => setTargetDate(e.target.value)}
             className="w-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2A3229] rounded-xl px-3 py-2.5 text-sm text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#5B8C5A]"
           />
@@ -608,9 +608,38 @@ function RecordPageModal({
   onClose: () => void;
   onSave: (toPage: number, targetDate: string | null) => Promise<void>;
 }) {
-  const [toPage, setToPage] = useState(0);
+  // 입력 방식: 페이지 번호 또는 전체 대비 % (예: 25% → 전체 200p 중 50p까지 읽음)
+  const [inputMode, setInputMode] = useState<"page" | "percent">("page");
+  const [pageInput, setPageInput] = useState(0);
+  const [percentInput, setPercentInput] = useState("");
   const [targetDate, setTargetDate] = useState(book.target_date ?? "");
   const [saving, setSaving] = useState(false);
+
+  const canUsePercent = book.total_pages > 0;
+  const currentPercent = canUsePercent ? Math.round((book.read_pages / book.total_pages) * 100) : 0;
+
+  // % 입력 → 페이지 환산 (소수점 반올림). 차이(새로 읽은 페이지)는 아래 newPages에서 계산된다.
+  function percentToPage(pctStr: string): number {
+    const pct = Number(pctStr);
+    if (pctStr === "" || !Number.isFinite(pct) || !canUsePercent) return 0;
+    return Math.round((book.total_pages * Math.min(Math.max(pct, 0), 100)) / 100);
+  }
+
+  const toPage = inputMode === "page" ? pageInput : percentToPage(percentInput);
+
+  function switchMode(next: "page" | "percent") {
+    if (next === inputMode) return;
+    if (next === "percent") {
+      setPercentInput(
+        pageInput > 0 && canUsePercent
+          ? String(Math.round((pageInput / book.total_pages) * 1000) / 10)
+          : ""
+      );
+    } else {
+      setPageInput(toPage);
+    }
+    setInputMode(next);
+  }
 
   const newPages = Math.max(0, toPage - book.read_pages);
   const willComplete = toPage >= book.total_pages;
@@ -649,28 +678,75 @@ function RecordPageModal({
 
         {/* 현재 위치 표시 */}
         <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
-          현재 <span className="font-bold text-[#3D5A3E] dark:text-[#6BA368]">{book.read_pages}p</span>{" "}
+          현재 <span className="font-bold text-[#3D5A3E] dark:text-[#6BA368]">{book.read_pages}p</span>
+          {canUsePercent && <span className="text-gray-400"> ({currentPercent}%)</span>}{" "}
           · 전체 {book.total_pages}p
         </p>
 
         {/* 여기까지 읽었어요 */}
-        <label className="block mb-4">
-          <span className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-1.5">
-            여기까지 읽었어요
-          </span>
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min={book.read_pages + 1}
-              max={book.total_pages}
-              value={toPage || ""}
-              onFocus={(e) => e.target.select()}
-              onChange={(e) => setToPage(Number(e.target.value))}
-              className="flex-1 border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2A3229] rounded-xl px-3 py-2.5 text-sm text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#5B8C5A]"
-            />
-            <span className="text-sm text-gray-400">페이지</span>
+        <div className="mb-4">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              여기까지 읽었어요
+            </span>
+            {canUsePercent && (
+              <div className="flex rounded-full border border-gray-200 dark:border-gray-700 p-0.5 text-[11px] font-medium">
+                {(["page", "percent"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => switchMode(mode)}
+                    className={`px-2.5 py-0.5 rounded-full transition-colors ${
+                      inputMode === mode
+                        ? "bg-[#3D5A3E] text-white"
+                        : "text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
+                    }`}
+                  >
+                    {mode === "page" ? "페이지" : "%"}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        </label>
+          <div className="flex items-center gap-2">
+            {inputMode === "page" ? (
+              <input
+                type="number"
+                min={book.read_pages + 1}
+                max={book.total_pages}
+                value={pageInput || ""}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => setPageInput(Number(e.target.value))}
+                className="flex-1 border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2A3229] rounded-xl px-3 py-2.5 text-sm text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#5B8C5A]"
+              />
+            ) : (
+              <input
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={100}
+                step="any"
+                value={percentInput}
+                placeholder={`${currentPercent}`}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => setPercentInput(e.target.value)}
+                className="flex-1 border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2A3229] rounded-xl px-3 py-2.5 text-sm text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#5B8C5A]"
+              />
+            )}
+            <span className="text-sm text-gray-400">{inputMode === "page" ? "페이지" : "%"}</span>
+          </div>
+          {inputMode === "percent" && percentInput !== "" && (
+            <p
+              className={`text-xs mt-1.5 pl-1 font-medium ${
+                newPages > 0 ? "text-[#5B8C5A] dark:text-[#6BA368]" : "text-gray-400 dark:text-gray-500"
+              }`}
+            >
+              {newPages > 0
+                ? `→ ${Math.min(toPage, book.total_pages)}페이지까지 (+${newPages}p)`
+                : `→ ${toPage}페이지 · 현재(${book.read_pages}p)보다 앞서야 기록할 수 있어요`}
+            </p>
+          )}
+        </div>
 
         {/* 완독 목표 날짜 */}
         <label className="block mb-4">
@@ -680,7 +756,7 @@ function RecordPageModal({
           <input
             type="date"
             value={targetDate}
-            min={new Date().toISOString().slice(0, 10)}
+            min={toLocalDateStr()}
             onChange={(e) => setTargetDate(e.target.value)}
             className="w-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2A3229] rounded-xl px-3 py-2.5 text-sm text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#5B8C5A]"
           />
@@ -1148,7 +1224,7 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
           <input
             type="date"
             value={targetDate}
-            min={new Date().toISOString().slice(0, 10)}
+            min={toLocalDateStr()}
             onChange={(e) => setTargetDate(e.target.value)}
             className="w-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2A3229] rounded-xl px-3 py-2.5 text-sm text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#5B8C5A]"
           />
