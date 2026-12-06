@@ -213,7 +213,7 @@ export function CharacterTab({ data, titleCtx, onTitleChange }: Props) {
         </div>
 
         {/* 픽셀 캐릭터 (숨긴 부위 제외) */}
-        <PixelCharacter equipment={visibleEquipment} size={128} gender={gender} />
+        <PixelCharacter equipment={visibleEquipment} size={144} gender={gender} />
 
         {/* 레벨 */}
         <div className="text-center">

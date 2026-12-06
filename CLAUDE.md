@@ -10,6 +10,7 @@ npm run build     # 프로덕션 빌드 (next build; 타입 오류가 있어도 
 npm run lint      # ESLint
 npx tsc --noEmit  # 빌드 없이 타입 체크만
 npm run preview   # Cloudflare edge 환경 로컬 프리뷰 (opennextjs-cloudflare build + wrangler pages dev)
+python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이어 재생성 (Python 3 + Pillow)
 ```
 
 테스트 스위트는 없다. **`npx tsc --noEmit` (타입체크)가 유일한 자동 검증 수단**이므로, 빌드가 TypeScript 오류 0개일 때만 완료로 간주한다.
@@ -141,18 +142,24 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 ### 캐릭터 렌더링 (`src/components/character/`)
 
-스프라이트 파일은 `public/assets/sprites/`에 위치한다. 파일명 규칙:
+원본 스프라이트 파일은 `public/assets/sprites/`에 위치한다. 파일명 규칙:
 - 캐릭터: `char_male.png`, `char_female.png`
 - 장비: `{슬롯}_{등급}.png` (예: `helmet_gold.png`, `boots_challenger.png`)
 
 슬롯 ID: `helmet` · `armor` · `cloak` · `weapon` · `shield` · `boots`  
 등급 ID: `iron` · `bronze` · `silver` · `gold` · `platinum` · `master` · `challenger`
 
-**`PixelCharacter.tsx`** — 장비 오버레이 위치는 `EQUIPMENT_POSITIONS` 상수(x/y 비율)로 제어. `cloak`은 z-index 1 (캐릭터 뒤), 나머지 장비는 z-index 3 (앞). 장비 아이콘 크기: `size * 0.30` (최소 18px).
+**원본 아이콘은 상점·장비 목록용(`EquipmentIcon`)이고, 캐릭터에는 직접 얹지 않는다.** 캐릭터에 입힌 모습은 `scripts/build-fitted-sprites.py`가 미리 만든 `public/assets/sprites/fitted/{male|female}/` 레이어를 쓴다.
+- 모든 레이어가 같은 144×144 캔버스라서 `PixelCharacter`는 위치 계산 없이 `inset: 0`으로 겹치기만 한다. 순서: cloak → base → boots → armor → helmet → shield → weapon.
+- 스크립트가 하는 일:
+  - 원본 캐릭터/아이콘의 가이드선(얇은 회색 직선)과 흰 테두리를 지운다.
+  - 셔츠·바지 안쪽을 채운다. 원본은 옷 안쪽이 투명해서 다크모드에서 옷이 검게 보였다.
+  - 몸 부위(목·손·다리·얼굴)를 픽셀 색으로 찾은 뒤 장비를 각 부위 윤곽에 맞춰 늘리고 잘라 낸다. 갑옷은 옷 영역, 부츠는 다리 윤곽에 줄 단위로 맞춘다(오른짝을 좌우 반전해 왼발에 사용). 투구는 얼굴을 뚫고, 무기는 오른손 손잡이에 맞춘다.
+- `size`가 144보다 작으면 `image-rendering: auto`로 부드럽게 축소한다. nearest 축소는 1px 윤곽선을 빠뜨린다. CharacterTab은 1:1인 144, ShopTab 미리보기는 72.
 
 **성별 선택**: `localStorage` 키 `'bq-character-gender'`에 저장. `AppShell`을 거치지 않으므로 탭 전환 후 ShopTab 진입 시 최신값 반영됨.
 
-새 스프라이트 추가 시: `public/assets/sprites/`에 파일 배치만 하면 되며 코드 변경 불필요 (파일명 규칙만 지킬 것).
+새 스프라이트 추가·수정 시: `public/assets/sprites/`에 원본을 넣고(파일명 규칙 준수) `python3 scripts/build-fitted-sprites.py`를 실행해 `fitted/` 레이어를 다시 만든다. 새 등급/부위면 스크립트의 `TIERS`/`SLOTS`에도 추가할 것. 결과는 꼭 눈으로 확인한다. 부위 감지가 색 기준이라 캐릭터 원본을 바꾸면 목·다리 위치 감지가 틀어질 수 있다.
 
 ### 환경변수
 
