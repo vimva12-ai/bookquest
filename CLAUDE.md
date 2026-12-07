@@ -127,7 +127,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - **완독 숨기기 토글**: `hideComplete` state. 완독 책이 있을 때 필터 탭 아래에 버튼 표시. "완독" 필터 탭 선택 시 토글 버튼 숨김.
   - **이미 읽은 페이지**: 책 추가 시 `prior_pages` 필드로 기존 진행도 입력 가능. `books.read_pages`에 직접 저장하며 `reading_logs`를 생성하지 않으므로 EXP/골드/스탯에 반영되지 않는다.
   - **완독 목표일**: `target_date`를 책 추가 시 또는 카드의 "목표일" 버튼으로 독립 설정 가능. 목표일 당일 포함해서 `daysLeft + 1`일로 일일 페이지를 나눈다.
-  - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 알라딘 공식 쪽수(`aladin_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다.
+  - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 국립중앙도서관 페이지 수(`official_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다. 국립중앙도서관 값을 보여주는 힌트에는 이용약관상 "출처: 국립중앙도서관 OpenAPI" 표시가 필수다.
   - **서재 정렬**: 완독 책 맨 아래 → 목표일 있는 책 우선 → 최근 읽은 책 우선.
 - **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함.
 - **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음.
@@ -167,7 +167,9 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 NEXT_PUBLIC_SUPABASE_URL      # Supabase 프로젝트 URL (클라이언트)
 NEXT_PUBLIC_SUPABASE_ANON_KEY # Supabase anon key (클라이언트)
 KAKAO_REST_API_KEY            # 카카오 책 검색 API (서버 전용)
-ALADIN_TTB_KEY                # 알라딘 Open API TTBKey — 책 선택 시 공식 쪽수 조회 (서버 전용, 선택. 없으면 알라딘 조회 생략)
+NL_CERT_KEY                   # 국립중앙도서관 Open API 인증키 — 책 선택 시 ISBN 서지정보(PAGE)로 페이지 수 조회 (서버 전용, 선택. 없으면 조회 생략)
+                              # 발급: nl.go.kr 회원가입 → Open API → 인증키 신청/관리 → 담당자 승인. 2년마다 재동의 필요 (안 하면 API 중지)
+                              # 알라딘 Open API는 2026-10-30 서비스 종료 — 사용 불가
 ```
 
 `.env.local.example` 참고. Cloudflare Pages 환경변수에도 동일하게 설정 필요.
@@ -202,12 +204,12 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 ### API Routes (`src/app/api/`)
 
 - **`/api/books/search`** — 카카오 책 검색 API 프록시. `KAKAO_REST_API_KEY`를 서버에서만 사용. `?q=검색어&size=10` 쿼리 파라미터.
-- **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 알라딘 공식 쪽수를 병렬 조회해 `{ data, aladin_pages }` 반환 (알라딘 조회는 `src/lib/aladin.ts`의 `fetchAladinPageCount`, ItemLookUp `subInfo.itemPage`, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
+- **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 국립중앙도서관 페이지 수를 병렬 조회해 `{ data, official_pages }` 반환 (조회는 `src/lib/nl-isbn.ts`의 `fetchNlPageCount`, ISBN 서지정보 API `seoji/SearchApi.do`의 `PAGE` 필드를 `parseNlPage`로 숫자 변환, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
 
 ### 배포 (Cloudflare Pages)
 
 - 어댑터: `@opennextjs/cloudflare` (`open-next.config.ts` 참고)
 - CF Pages 빌드 커맨드: `npx opennextjs-cloudflare build && cp .open-next/worker.js .open-next/_worker.js && cp -r .open-next/assets/. .open-next/ && printf '{"version":1,"include":["/*"],"exclude":["/_next/static/*","/_next/image/*","/favicon.ico","/assets/*"]}' > .open-next/_routes.json`
-- 환경변수: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (빌드 시 필요), `KAKAO_REST_API_KEY`, `ALADIN_TTB_KEY` (서버사이드 전용)
+- 환경변수: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (빌드 시 필요), `KAKAO_REST_API_KEY`, `NL_CERT_KEY` (서버사이드 전용)
 - **주의:** CF Pages에서 "Retry deployment"는 해당 시점 커밋을 재빌드한다. 새 코드를 반영하려면 반드시 `git push`로 새 커밋을 트리거해야 한다.
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요

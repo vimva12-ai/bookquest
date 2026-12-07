@@ -1,31 +1,31 @@
-// 이 파일이 하는 일: 페이지 정보 조회(GET: 커뮤니티 + 알라딘 공식 쪽수) / 커뮤니티 기여(POST)
+// 이 파일이 하는 일: 페이지 정보 조회(GET: 커뮤니티 + 국립중앙도서관 공식 페이지 수) / 커뮤니티 기여(POST)
 import { NextResponse } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
-import { fetchAladinPageCount } from "@/lib/aladin";
+import { fetchNlPageCount } from "@/lib/nl-isbn";
 
 interface PageEntry {
   pages: number;
   count: number;
 }
 
-// 응답: { data: CommunityBookInfo | null, aladin_pages: number | null }
+// 응답: { data: CommunityBookInfo | null, official_pages: number | null } — official_pages 출처는 국립중앙도서관
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const isbn = searchParams.get("isbn");
 
   if (!isbn) {
-    return NextResponse.json({ data: null, aladin_pages: null });
+    return NextResponse.json({ data: null, official_pages: null });
   }
 
   const supabase = await getSupabaseServerClient();
-  const [community, aladinPages] = await Promise.all([
+  const [community, officialPages] = await Promise.all([
     supabase.from("community_book_info").select("*").eq("isbn", isbn).maybeSingle(),
-    fetchAladinPageCount(isbn),
+    fetchNlPageCount(isbn),
   ]);
 
   return NextResponse.json({
     data: community.error ? null : community.data ?? null,
-    aladin_pages: aladinPages,
+    official_pages: officialPages,
   });
 }
 
