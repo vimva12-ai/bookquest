@@ -1,7 +1,8 @@
-// 이 파일이 하는 일: 통계 탭 — 요약 지표, 기간별 독서량 차트(막대를 누르면 그 기간의 책별 순위), 장르 분포, 스트릭 캘린더, 월별 완독
+// 이 파일이 하는 일: 통계 탭 — 요약 지표, 기간별 독서량(이전/다음 기간 이동, 이전 기간 대비, 막대를 누르면 책별 순위),
+// 독서 습관 분석, 장르 분포, 추천 도서, 스트릭 캘린더, 월별 완독
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, ResponsiveContainer,
 } from "recharts";
@@ -9,13 +10,16 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { GENRE_INFO } from "@/lib/game/stats";
 import type { Book, Genre, ReadingLog } from "@/types/database";
 import { toLocalDateStr } from "@/lib/date";
+import {
+  getPeriodView, inRange, RESET_LABEL, type DateGroup, type DateRange, type Period,
+} from "@/lib/reading/periods";
+import { analyzeReading } from "@/lib/reading/insights";
+import { HabitCard, BookPicksCard } from "@/components/tabs/ReadingInsights";
 
 // 차트·잔디 색은 globals.css의 CSS 변수(--chart-*, --streak-*)로 관리한다.
 // 라이트/다크가 각각 따로 정해져 있어 다크모드에서도 대비가 유지된다.
 
 // ─── 타입 ────────────────────────────────────────────────
-type Period = "daily" | "weekly" | "monthly" | "yearly";
-interface DateGroup  { label: string; fullLabel: string; dates: string[] }
 interface MonthGroup { month: string; label: string; books: Book[] }
 
 const CARD = "bg-white dark:bg-[#242B24] rounded-2xl p-4 border border-gray-100 dark:border-gray-800";
@@ -26,12 +30,40 @@ const DELETED_KEY = "__deleted__";
 const RANKING_PREVIEW = 5; // 책별 순위 기본 표시 개수
 const Y_AXIS_WIDTH = 34;    // 막대 선택용 투명 버튼을 차트 영역에 맞추는 데 사용
 
-const PERIOD_TABS: Array<{ id: Period; label: string; scope: string }> = [
-  { id: "daily",   label: "일간", scope: "최근 7일" },
-  { id: "weekly",  label: "주간", scope: "이번 주" },
-  { id: "monthly", label: "월간", scope: "이번 달" },
-  { id: "yearly",  label: "연간", scope: "올해" },
+// unit: 이동 버튼 이름("이전 주"), past: 지난 기간을 볼 때 헤드라인 이름("이 주 읽은 페이지")
+const PERIOD_TABS: Array<{ id: Period; label: string; unit: string; past: string }> = [
+  { id: "daily",   label: "일간", unit: "날", past: "이날" },
+  { id: "weekly",  label: "주간", unit: "주", past: "이 주" },
+  { id: "monthly", label: "월간", unit: "달", past: "이 달" },
+  { id: "yearly",  label: "연간", unit: "해", past: "이 해" },
 ];
+
+const NAV_BTN =
+  "w-9 h-9 shrink-0 flex items-center justify-center rounded-lg text-gray-600 dark:text-gray-300 " +
+  "hover:bg-white dark:hover:bg-white/10 disabled:opacity-25 disabled:hover:bg-transparent disabled:cursor-default";
+
+function Chevron({ dir }: { dir: "left" | "right" }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d={dir === "left" ? "M10 3 5 8l5 5" : "M6 3l5 5-5 5"}
+        fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+// ─── 기간 안의 세부 지표 한 칸 ────────────────────────────
+function MiniStat({ label, value, unit }: { label: string; value: string; unit: string }) {
+  return (
+    <div className="flex flex-col items-center gap-0.5 py-2 min-w-0">
+      <p className="text-[10px] text-gray-500 dark:text-gray-400 whitespace-nowrap">{label}</p>
+      <p className="text-sm font-bold text-gray-800 dark:text-gray-100 tabular-nums truncate max-w-full">
+        {value}<span className="text-[10px] font-medium text-gray-400 dark:text-gray-500 ml-0.5">{unit}</span>
+      </p>
+    </div>
+  );
+}
 
 // ─── 요약 지표 한 칸 ─────────────────────────────────────
 function StatTile({ icon, label, value, unit }: { icon: string; label: string; value: string; unit?: string }) {
@@ -49,7 +81,9 @@ function StatTile({ icon, label, value, unit }: { icon: string; label: string; v
 }
 
 // ─── 이전 기간 대비 증감 배지 (화살표 + 숫자로 표시해 색에만 의존하지 않음) ─
-function DeltaBadge({ current, prev, prevLabel }: { current: number; prev: number; prevLabel: string }) {
+function DeltaBadge({ current, prev, prevLabel, note }: {
+  current: number; prev: number; prevLabel: string; note?: string;
+}) {
   let text: string;
   let tone: string;
   if (prev === 0) {
@@ -73,9 +107,10 @@ function DeltaBadge({ current, prev, prevLabel }: { current: number; prev: numbe
   return (
     <div className="text-right shrink-0">
       <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums ${tone}`}>{text}</span>
-      <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+      <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
         {prevLabel} {prev.toLocaleString()}p
       </p>
+      {note && <p className="text-[10px] text-gray-400 dark:text-gray-500">{note}</p>}
     </div>
   );
 }
@@ -177,9 +212,13 @@ export function StatsTab({ userId, streak }: Props) {
   const [loading, setLoading] = useState(true);
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const [period, setPeriod] = useState<Period>("daily");
+  // 0 = 오늘이 포함된 기간, 1 = 바로 이전 기간 …
+  const [offset, setOffset] = useState(0);
   // 차트에서 누른 막대의 인덱스 (null이면 기간 전체)
   const [selectedBar, setSelectedBar] = useState<number | null>(null);
   const [showAllRanking, setShowAllRanking] = useState(false);
+  // 장르 분포 범위 — 전체 기간 또는 독서량 카드에서 보고 있는 기간
+  const [genreScope, setGenreScope] = useState<"all" | "period">("all");
 
   useEffect(() => {
     async function load() {
@@ -195,6 +234,9 @@ export function StatsTab({ userId, streak }: Props) {
   // supabase 인스턴스는 싱글턴이라 deps에서 제외해도 안전
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
+
+  // 독서 습관 분석 (규칙 기반, 기록이 바뀔 때만 다시 계산)
+  const insights = useMemo(() => analyzeReading(logs, books, streak), [logs, books, streak]);
 
   if (loading) {
     return (
@@ -227,79 +269,33 @@ export function StatsTab({ userId, streak }: Props) {
   for (const log of logs) {
     pagesByDate.set(log.date, (pagesByDate.get(log.date) || 0) + log.pages_read);
   }
-  function getPages(dateStr: string) { return pagesByDate.get(dateStr) || 0; }
 
   const booksById = new Map(books.map((b) => [b.id, b]));
   function bookTitle(key: string) {
     return booksById.get(key)?.title ?? "(삭제된 책)";
   }
 
-  const today      = new Date();
-  const todayStr   = toLocalDateStr(today);
-  const todayYear  = today.getFullYear();
-  const todayMonth = today.getMonth(); // 0-based
-  const ym = (y: number, m0: number) => `${y}-${String(m0 + 1).padStart(2, "0")}`;
-  const ymd = (y: number, m0: number, d: number) => `${ym(y, m0)}-${String(d).padStart(2, "0")}`;
+  // ── 보고 있는 기간 (offset 0 = 오늘이 포함된 기간) ────────────
+  const view = getPeriodView(period, offset);
+  const earliestDate = logs.reduce<string | null>((min, l) => (min === null || l.date < min ? l.date : min), null);
+  // 더 이전 기록이 있을 때만 뒤로, 오늘이 포함된 기간보다 앞으로는 못 간다
+  const canGoBack    = earliestDate !== null && view.focus.start > earliestDate;
+  const canGoForward = offset > 0;
+  const periodUnit   = PERIOD_TABS.find((t) => t.id === period)!.unit;
 
-  // ── 이번 주 월요일 계산 (월~일 기준) ────────────────────
-  const dow         = today.getDay();              // 0=일, 6=토
-  const daysFromMon = dow === 0 ? 6 : dow - 1;    // 월요일까지 거슬러야 할 일수
-  const thisMonday  = new Date(today);
-  thisMonday.setDate(today.getDate() - daysFromMon);
-  thisMonday.setHours(0, 0, 0, 0);
-
-  // ── 기간별 날짜 그룹 정의 ────────────────────────────────
-  const DAY_LABELS_MON_SUN = ["월", "화", "수", "목", "금", "토", "일"];
-
-  // 오늘 기준 최근 7일 (일별)
-  const dailyGroups: DateGroup[] = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(today); d.setDate(today.getDate() - (6 - i));
-    const md = `${d.getMonth() + 1}/${d.getDate()}`;
-    const label = i === 6 ? "오늘" : i === 5 ? "어제" : md;
-    const fullLabel = i === 6 ? "오늘" : i === 5 ? "어제" : `${d.getMonth() + 1}월 ${d.getDate()}일`;
-    return { label, fullLabel, dates: [toLocalDateStr(d)] };
-  });
-
-  // 이번 주 월~일
-  const weeklyGroups: DateGroup[] = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(thisMonday); d.setDate(thisMonday.getDate() + i);
-    return {
-      label: DAY_LABELS_MON_SUN[i],
-      fullLabel: `${DAY_LABELS_MON_SUN[i]}요일 (${d.getMonth() + 1}/${d.getDate()})`,
-      dates: [toLocalDateStr(d)],
-    };
-  });
-
-  // 이번 달 주차별 — 1주=1~7일 … 29일 이후는 5주차
-  const daysInMonth = new Date(todayYear, todayMonth + 1, 0).getDate();
-  const monthlyGroups: DateGroup[] = Array.from({ length: Math.ceil(daysInMonth / 7) }, (_, w) => {
-    const start = w * 7 + 1;
-    const end   = Math.min((w + 1) * 7, daysInMonth);
-    const dates: string[] = [];
-    for (let d = start; d <= end; d++) dates.push(ymd(todayYear, todayMonth, d));
-    return { label: `${w + 1}주`, fullLabel: `${w + 1}주차 (${start}–${end}일)`, dates };
-  });
-
-  // 올해 월별
-  const yearlyGroups: DateGroup[] = Array.from({ length: 12 }, (_, m) => {
-    const daysInM = new Date(todayYear, m + 1, 0).getDate();
-    const dates: string[] = [];
-    for (let d = 1; d <= daysInM; d++) dates.push(ymd(todayYear, m, d));
-    return { label: `${m + 1}월`, fullLabel: `${m + 1}월`, dates };
-  });
-
-  const groupsByPeriod: Record<Period, DateGroup[]> = {
-    daily: dailyGroups, weekly: weeklyGroups, monthly: monthlyGroups, yearly: yearlyGroups,
-  };
+  function sumRange(r: DateRange) {
+    let sum = 0;
+    for (const [date, pages] of pagesByDate) if (inRange(date, r)) sum += pages;
+    return sum;
+  }
 
   // 그룹(막대)마다 책별 페이지를 집계한다
-  function buildPeriod(groups: DateGroup[]) {
-    const dateToGroup = new Map<string, number>();
-    groups.forEach((g, gi) => g.dates.forEach((d) => dateToGroup.set(d, gi)));
+  function buildPeriod(groups: DateGroup[], range: DateRange) {
     const byGroup = groups.map(() => new Map<string, number>());
     for (const log of logs) {
-      const gi = dateToGroup.get(log.date);
-      if (gi === undefined) continue;
+      if (!inRange(log.date, range)) continue;
+      const gi = groups.findIndex((g) => inRange(log.date, g));
+      if (gi < 0) continue;
       const key = log.book_id ?? DELETED_KEY;
       byGroup[gi].set(key, (byGroup[gi].get(key) ?? 0) + log.pages_read);
     }
@@ -311,12 +307,12 @@ export function StatsTab({ userId, streak }: Props) {
     return { bars, byGroup };
   }
 
-  const activeGroups = groupsByPeriod[period];
-  const activeData   = buildPeriod(activeGroups);
+  const activeGroups = view.groups;
+  const activeData   = buildPeriod(activeGroups, view.chartRange);
   const hasChartData = activeData.bars.some((b) => b.pages > 0);
   const barIdx = selectedBar !== null && selectedBar < activeGroups.length ? selectedBar : null;
 
-  // 책별 순위 — 선택한 막대(없으면 기간 전체)를 읽은 페이지가 많은 순으로 정렬
+  // 책별 순위 — 선택한 막대(없으면 차트 전체)를 읽은 페이지가 많은 순으로 정렬
   const rankingMap = new Map<string, number>();
   for (const m of barIdx !== null ? [activeData.byGroup[barIdx]] : activeData.byGroup) {
     for (const [key, pages] of m) rankingMap.set(key, (rankingMap.get(key) ?? 0) + pages);
@@ -328,10 +324,20 @@ export function StatsTab({ userId, streak }: Props) {
   const rankingTotal = ranking.reduce((s, r) => s + r.pages, 0);
   const visibleRanking = showAllRanking ? ranking : ranking.slice(0, RANKING_PREVIEW);
 
-  function changePeriod(p: Period) {
-    setPeriod(p);
+  function resetSelection() {
     setSelectedBar(null);
     setShowAllRanking(false);
+  }
+
+  function changePeriod(p: Period) {
+    setPeriod(p);
+    setOffset(0);
+    resetSelection();
+  }
+
+  function moveOffset(next: number) {
+    setOffset(Math.max(0, next));
+    resetSelection();
   }
 
   function toggleBar(idx: number) {
@@ -339,55 +345,48 @@ export function StatsTab({ userId, streak }: Props) {
     setShowAllRanking(false);
   }
 
-  // ── 기간별 합계 (헤드라인 숫자용) ────────────────────────
-  const todayPages = getPages(todayStr);
-  const yesterdayDate = new Date(today); yesterdayDate.setDate(today.getDate() - 1);
-  const yesterdayPages = getPages(toLocalDateStr(yesterdayDate));
+  // ── 헤드라인: 기간 합계 vs 이전 기간 (진행 중이면 같은 기간끼리) ──
+  const currentPages = sumRange(view.focus);
+  const prevPages    = sumRange(view.prev);
+  const prevFullPages = view.prevFull ? sumRange(view.prevFull) : null;
 
-  // 주간: 이번 주 월~오늘 vs 지난 주 월~일
-  let weekCurrent = 0, weekPrev = 0;
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(thisMonday); d.setDate(thisMonday.getDate() + i);
-    if (d <= today) weekCurrent += getPages(toLocalDateStr(d));
+  // ── 기간 세부 지표 ──────────────────────────────────────
+  function countReadDays(r: DateRange) {
+    let n = 0;
+    for (const [date, pages] of pagesByDate) if (pages > 0 && inRange(date, r)) n++;
+    return n;
   }
-  const lastMonday = new Date(thisMonday); lastMonday.setDate(thisMonday.getDate() - 7);
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(lastMonday); d.setDate(lastMonday.getDate() + i);
-    weekPrev += getPages(toLocalDateStr(d));
-  }
+  const focusBooks = new Set(
+    logs.filter((l) => l.pages_read > 0 && inRange(l.date, view.focus)).map((l) => l.book_id ?? DELETED_KEY)
+  ).size;
+  const focusCompleted = books.filter(
+    (b) => b.status === "complete" && b.completed_at && inRange(toLocalDateStr(new Date(b.completed_at)), view.focus)
+  ).length;
+  const chartTotal = activeData.bars.reduce((s, b) => s + b.pages, 0);
 
-  // 월간
-  const thisYm = ym(todayYear, todayMonth);
-  const prevMonth     = todayMonth === 0 ? 11 : todayMonth - 1;
-  const prevMonthYear = todayMonth === 0 ? todayYear - 1 : todayYear;
-  const prevYm = ym(prevMonthYear, prevMonth);
-  let monthCurrent = 0, monthPrev = 0, yearCurrent = 0, yearPrev = 0;
-  for (const log of logs) {
-    if (log.date.startsWith(`${thisYm}-`))        monthCurrent += log.pages_read;
-    if (log.date.startsWith(`${prevYm}-`))        monthPrev    += log.pages_read;
-    if (log.date.startsWith(`${todayYear}-`))     yearCurrent  += log.pages_read;
-    if (log.date.startsWith(`${todayYear - 1}-`)) yearPrev     += log.pages_read;
-  }
+  const miniStats: Array<{ label: string; value: string; unit: string }> = period === "daily"
+    ? [
+        { label: "읽은 책",   value: `${focusBooks}`,                         unit: "권" },
+        { label: "완독",      value: `${focusCompleted}`,                     unit: "권" },
+        { label: "7일 평균",  value: `${Math.round(chartTotal / 7)}`,         unit: "p" },
+        { label: "7일 중",    value: `${countReadDays(view.chartRange)}`,     unit: "일 읽음" },
+      ]
+    : [
+        { label: "읽은 날",   value: `${countReadDays(view.focus)}/${view.elapsedDays}`, unit: "일" },
+        { label: "하루 평균", value: `${Math.round(currentPages / view.elapsedDays)}`,  unit: "p" },
+        { label: "읽은 책",   value: `${focusBooks}`,                                   unit: "권" },
+        { label: "완독",      value: `${focusCompleted}`,                               unit: "권" },
+      ];
 
-  const periodConfig: Record<Period, {
-    current: number; prev: number; currentLabel: string; prevLabel: string;
-  }> = {
-    daily:   { current: todayPages,   prev: yesterdayPages, currentLabel: "오늘",    prevLabel: "어제" },
-    weekly:  { current: weekCurrent,  prev: weekPrev,       currentLabel: "이번 주", prevLabel: "지난 주" },
-    monthly: { current: monthCurrent, prev: monthPrev,      currentLabel: "이번 달", prevLabel: "지난 달" },
-    yearly:  { current: yearCurrent,  prev: yearPrev,       currentLabel: "올해",    prevLabel: "작년" },
-  };
-  const active = periodConfig[period];
-  const periodScope = PERIOD_TABS.find((t) => t.id === period)!.scope;
-
-  // ── 장르 분포 (많이 읽은 순) ─────────────────────────────
+  // ── 장르 분포 (많이 읽은 순) — 전체 또는 독서량 카드에서 보고 있는 기간 ─
+  const genreLogs = genreScope === "all" ? logs : logs.filter((l) => inRange(l.date, view.chartRange));
   const genreRows = (Object.entries(GENRE_INFO) as Array<[Genre, (typeof GENRE_INFO)[Genre]]>)
     .map(([key, info]) => ({
       key,
       label: info.label,
       stat: info.stat,
       color: info.color,
-      pages: logs.filter((l) => l.genre === key).reduce((s, l) => s + l.pages_read, 0),
+      pages: genreLogs.filter((l) => l.genre === key).reduce((s, l) => s + l.pages_read, 0),
     }))
     .filter((g) => g.pages > 0)
     .sort((a, b) => b.pages - a.pages);
@@ -445,16 +444,66 @@ export function StatsTab({ userId, streak }: Props) {
           </div>
         </div>
 
+        {/* 기간 이동 — 이전/다음 날·주·달·해 */}
+        <div className="flex items-center gap-1 mb-4 p-1 rounded-xl bg-[#F7F5F1] dark:bg-white/5">
+          <button
+            type="button"
+            onClick={() => moveOffset(offset + 1)}
+            disabled={!canGoBack}
+            aria-label={`이전 ${periodUnit}`}
+            className={NAV_BTN}
+          >
+            <Chevron dir="left" />
+          </button>
+          <div className="flex-1 min-w-0 text-center">
+            <p className="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate">{view.title}</p>
+            <p className="text-[11px] leading-4 text-gray-500 dark:text-gray-400">
+              {view.relative}
+              {offset > 0 && (
+                <>
+                  {view.relative && " · "}
+                  <button
+                    type="button"
+                    onClick={() => moveOffset(0)}
+                    className="font-medium text-[#3D5A3E] dark:text-[#8FCB8B] hover:underline"
+                  >
+                    {RESET_LABEL[period]}
+                  </button>
+                </>
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => moveOffset(offset - 1)}
+            disabled={!canGoForward}
+            aria-label={`다음 ${periodUnit}`}
+            className={NAV_BTN}
+          >
+            <Chevron dir="right" />
+          </button>
+        </div>
+
         {/* 헤드라인 숫자 + 이전 기간 대비 */}
         <div className="flex items-end justify-between gap-3">
           <div>
-            <p className="text-xs text-gray-500 dark:text-gray-400">{active.currentLabel} 읽은 페이지</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400">{view.relative ?? PERIOD_TABS.find((t) => t.id === period)!.past} 읽은 페이지</p>
             <p className="text-3xl font-bold text-gray-800 dark:text-gray-100 leading-tight">
-              {active.current.toLocaleString()}
+              {currentPages.toLocaleString()}
               <span className="text-base font-medium text-gray-400 dark:text-gray-500 ml-0.5">p</span>
             </p>
           </div>
-          <DeltaBadge current={active.current} prev={active.prev} prevLabel={active.prevLabel} />
+          <DeltaBadge
+            current={currentPages}
+            prev={prevPages}
+            prevLabel={view.prevLabel}
+            note={prevFullPages !== null ? `${view.prevFullLabel} ${prevFullPages.toLocaleString()}p` : undefined}
+          />
+        </div>
+
+        {/* 기간 세부 지표 */}
+        <div className="grid grid-cols-4 mt-3 rounded-xl bg-[#F7F5F1] dark:bg-white/5 divide-x divide-[#ECE8E1] dark:divide-white/10">
+          {miniStats.map((m) => <MiniStat key={m.label} {...m} />)}
         </div>
 
         {/* 막대 차트 — 한 가지 색, 누른 막대만 진하게 */}
@@ -507,7 +556,7 @@ export function StatsTab({ userId, streak }: Props) {
             </>
           ) : (
             <div className="h-full flex items-center justify-center rounded-xl bg-[#F7F5F1] dark:bg-white/5">
-              <p className="text-xs text-gray-400">{periodScope} 기록이 없어요</p>
+              <p className="text-xs text-gray-400">{view.chartLabel} 기록이 없어요</p>
             </div>
           )}
         </div>
@@ -517,7 +566,7 @@ export function StatsTab({ userId, streak }: Props) {
           <div className="mt-4 pt-3 border-t border-gray-100 dark:border-white/10">
             <div className="flex items-center justify-between gap-2 mb-2.5">
               <p className="text-xs font-semibold text-gray-700 dark:text-gray-200">
-                {barIdx !== null ? activeGroups[barIdx].fullLabel : periodScope} · 책별 독서량
+                {barIdx !== null ? activeGroups[barIdx].fullLabel : view.chartLabel} · 책별 독서량
                 {rankingTotal > 0 && (
                   <span className="font-normal text-gray-400 dark:text-gray-500 ml-1">
                     {rankingTotal.toLocaleString()}p
@@ -526,10 +575,10 @@ export function StatsTab({ userId, streak }: Props) {
               </p>
               {barIdx !== null ? (
                 <button
-                  onClick={() => { setSelectedBar(null); setShowAllRanking(false); }}
+                  onClick={resetSelection}
                   className="text-[11px] font-medium text-[#3D5A3E] dark:text-[#8FCB8B] shrink-0"
                 >
-                  {periodScope} 전체 보기
+                  {view.chartLabel} 전체 보기
                 </button>
               ) : (
                 <span className="text-[11px] text-gray-400 dark:text-gray-500 shrink-0">막대를 누르면 그 기간만 보여요</span>
@@ -577,16 +626,38 @@ export function StatsTab({ userId, streak }: Props) {
         )}
       </div>
 
+      {/* ── 독서 습관 분석 ── */}
+      <HabitCard insights={insights} />
+
       {/* ── 장르 분포 ── */}
       <div className={CARD}>
-        <div className="flex items-baseline justify-between mb-3">
+        <div className="flex items-center justify-between mb-1">
           <h3 className={TITLE}>🎨 장르 분포</h3>
-          {genreTotal > 0 && (
-            <p className="text-[11px] text-gray-500 dark:text-gray-400">전체 {genreTotal.toLocaleString()}p</p>
-          )}
+          <div className="flex p-0.5 rounded-lg bg-[#F0EDE7] dark:bg-white/5">
+            {([["all", "전체"], ["period", "선택 기간"]] as const).map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => setGenreScope(id)}
+                aria-pressed={genreScope === id}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                  genreScope === id
+                    ? "bg-white dark:bg-[#3D5A3E] text-[#3D5A3E] dark:text-white shadow-sm"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
+        <p className="text-[11px] text-gray-500 dark:text-gray-400 mb-3">
+          {genreScope === "all" ? "전체 기간" : view.chartLabel}
+          {genreTotal > 0 && ` · ${genreTotal.toLocaleString()}p`}
+        </p>
         {genreRows.length === 0 ? (
-          <p className="text-xs text-gray-400 text-center py-4">아직 기록이 없어요</p>
+          <p className="text-xs text-gray-400 text-center py-4">
+            {genreScope === "all" ? "아직 기록이 없어요" : "이 기간엔 기록이 없어요"}
+          </p>
         ) : (
           <ul className="flex flex-col gap-3">
             {genreRows.map((g) => {
@@ -613,6 +684,9 @@ export function StatsTab({ userId, streak }: Props) {
           </ul>
         )}
       </div>
+
+      {/* ── 추천 도서 ── */}
+      <BookPicksCard insights={insights} />
 
       {/* ── 스트릭 캘린더 ── */}
       <StreakCalendar pagesByDate={pagesByDate} />
