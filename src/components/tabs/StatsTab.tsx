@@ -355,7 +355,8 @@ export function StatsTab({ userId, gold, streak }: Props) {
     books
       .filter((b) => b.status === "complete" && b.completed_at)
       .forEach((b) => {
-        const month = b.completed_at!.slice(0, 7);
+        // completed_at은 UTC timestamptz → 로컬 기준 월 (Critical Rules #1)
+        const month = toLocalDateStr(new Date(b.completed_at!)).slice(0, 7);
         if (!map.has(month)) map.set(month, []);
         map.get(month)!.push(b);
       });

@@ -126,7 +126,13 @@ export function generateQuests(books: Book[], userStats: UserReadingStats): Ques
     seed: number
   ): Quest[] {
     const r = seededRandom(seed);
-    const shuffled = [...pool].sort(() => r() - 0.5);
+    // 시드 기반 Fisher–Yates 셔플. `sort(() => r() - 0.5)`는 결과가 JS 엔진(Node·Chrome·Safari)의
+    // 정렬 구현에 따라 달라져 서버/브라우저 퀘스트가 어긋나고 하이드레이션 오류가 났다.
+    const shuffled = [...pool];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(r() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
     const result: Quest[] = [];
 
     for (const gen of shuffled) {
@@ -241,14 +247,14 @@ function buildQuestContext(
     }
   }
 
-  // 이번 주/달 완독 수
-  const weekCompleted = books.filter(
-    (b) => b.status === "complete" && b.completed_at && b.completed_at.slice(0, 10) >= weekStartStr && b.completed_at.slice(0, 10) <= todayStr
-  ).length;
+  // 이번 주/달 완독 수 — completed_at은 UTC timestamptz이므로 로컬 날짜로 변환 (Critical Rules #1)
+  const completedDates = books
+    .filter((b) => b.status === "complete" && b.completed_at)
+    .map((b) => toLocalDateStr(new Date(b.completed_at!)));
 
-  const monthCompleted = books.filter(
-    (b) => b.status === "complete" && b.completed_at && b.completed_at.slice(0, 7) === monthPrefix
-  ).length;
+  const weekCompleted = completedDates.filter((d) => d >= weekStartStr && d <= todayStr).length;
+
+  const monthCompleted = completedDates.filter((d) => d.startsWith(monthPrefix)).length;
 
   // 메모 카운트
   let todayMemoCount = 0;
