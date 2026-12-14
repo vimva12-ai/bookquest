@@ -10,6 +10,7 @@ npm run build     # 프로덕션 빌드 (next build; 타입 오류가 있어도 
 npm run lint      # ESLint CLI (Next 16에서 `next lint` 제거, `next build`도 lint를 실행하지 않음)
 npx tsc --noEmit  # 빌드 없이 타입 체크만
 npm run preview   # Cloudflare edge 환경 로컬 프리뷰 (opennextjs-cloudflare build + wrangler pages dev)
+python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이어 재생성 (Python 3 + Pillow)
 ```
 
 테스트 스위트는 없다. **`npx tsc --noEmit` (타입체크)가 유일한 자동 검증 수단**이므로, 빌드가 TypeScript 오류 0개일 때만 완료로 간주한다.
@@ -123,7 +124,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 `TabId` 타입: `"library" | "notes" | "character" | "shop" | "achievements" | "stats"`
 
-대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `gold`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다. AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
+대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다. AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
 
 탭별 컴포넌트 (`src/components/tabs/`):
 
@@ -133,7 +134,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - **완독 숨기기 토글**: `hideComplete` state. 완독 책이 있을 때 필터 탭 아래에 버튼 표시. "완독" 필터 탭 선택 시 토글 버튼 숨김.
   - **이미 읽은 페이지**: 책 추가 시 `prior_pages` 필드로 기존 진행도 입력 가능. `books.read_pages`에 직접 저장하며 `reading_logs`를 생성하지 않으므로 EXP/골드/스탯에 반영되지 않는다.
   - **완독 목표일**: `target_date`를 책 추가 시 또는 카드의 "목표일" 버튼으로 독립 설정 가능. 목표일 당일 포함해서 `daysLeft + 1`일로 일일 페이지를 나눈다.
-  - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 알라딘 공식 쪽수(`aladin_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다.
+  - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 국립중앙도서관 페이지 수(`official_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다. 국립중앙도서관 값을 보여주는 힌트에는 이용약관상 "출처: 국립중앙도서관 OpenAPI" 표시가 필수다.
   - **서재 정렬**: 완독 책 맨 아래 → 목표일 있는 책 우선 → 최근 읽은 책 우선.
 - **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함. 저장 시 `source`를 지정하지 않으므로 DB 기본값 `'book'`이 들어간다. 각 메모의 "🔗 연결"로 다른 메모(다른 책 메모·외부 메모)와 링크.
 - **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모" 두 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
@@ -143,22 +144,35 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.
 - **`ShopTab.tsx`** — 장비 구매. 슬롯 탭 전환 시 `previewTier` state가 리셋되며, 등급 행 클릭 시 미리보기 캐릭터에 즉시 반영. 구매 버튼만 `e.stopPropagation()`으로 미리보기 클릭과 분리.
 - **`AchievementsTab.tsx`** — 28개 업적 카드. `AchievementStats`를 prop으로 받으며 DB 조회 없음.
-- **`StatsTab.tsx`** — 독서량 차트 주간(7일)/월간(4주)/연간(12개월) 탭. 스트릭 캘린더는 페이지 수에 따라 3단계 색상 (1–50p 연한 초록, 51–100p 기본 초록, 101p+ 진한 초록). Recharts `BarChart`/`PieChart` 사용.
+- **`StatsTab.tsx`** — 위에서부터 요약 지표 4칸(연속 독서/완독/총 페이지/평균 완독) → 독서량 → 나의 독서 습관 → 장르 분포 → 추천 도서 → 스트릭 캘린더 → 월별 완독 목록.
+  - **기간 이동·비교** (`src/lib/reading/periods.ts`의 `getPeriodView(period, offset)`): `offset` 0이 오늘이 포함된 기간이고, ‹ › 버튼으로 이전/다음 날·주·달·해로 옮긴다. 첫 기록보다 앞으로는 못 가고 미래로도 못 간다. 탭을 바꾸면 `offset`은 0으로 돌아간다. 헤드라인은 일간이면 그날 vs 전날, 나머지는 기간 합계 vs 이전 기간이다. **진행 중인 기간은 이전 기간의 "같은 기간"과 비교**하고(예: 이번 주 월~오늘 vs 지난 주 월~같은 요일) 이전 기간 전체 합계는 참고로 따로 보여 준다. 헤드라인 아래 세부 지표 4칸: 일간은 읽은 책/완독/7일 평균/7일 중 읽은 날, 나머지는 읽은 날/하루 평균(지난 일수 기준)/읽은 책/완독. 날짜 범위는 로컬 `YYYY-MM-DD` 문자열이라 문자열 비교(`inRange`)로 판단한다.
+  - **독서량 차트**: 일간(기준일까지 7일)/주간(월~일)/월간(주차, 29일 이후는 5주차)/연간(12개월). 막대는 한 가지 색(`--chart-bar`)이고 책별 색 구분은 없다. 막대를 누르면 그 막대만 진하게 표시되고, 아래 "책별 독서량" 목록이 그 기간 것으로 바뀐다. 다시 누르거나 "전체 보기"를 누르면 기간 전체로 돌아간다. 목록은 항상 **읽은 페이지가 많은 순**으로 정렬하고 5권까지만 보여 준 뒤 "더 보기"로 펼친다.
+  - **막대 선택은 Recharts 이벤트가 아니라 차트 위에 겹친 투명 `<button>`으로 처리**한다 (열 하나에 버튼 하나, 왼쪽은 `Y_AXIS_WIDTH`만큼 비움). Recharts `onClick`의 `activeTooltipIndex`는 hover 상태에 의존해 모바일 첫 탭에서 비어 있을 수 있다. YAxis 너비를 바꾸면 `Y_AXIS_WIDTH`도 같이 바꿀 것.
+  - **색상은 `globals.css`의 CSS 변수**(`--chart-bar/grid/axis/cursor`, `--streak-1~3`)를 쓴다. 라이트/다크 값을 따로 정해 대비를 확인했다. 잔디는 라이트에서 많이 읽을수록 진하게, 다크에서 많이 읽을수록 밝게 칠한다. 막대 트랙·칩 배경은 Tailwind 기본 gray(푸른 기)가 아니라 `TRACK` 상수(따뜻한 회색 / `white/10`)를 쓴다.
+  - 월별 완독은 `completed_at`(UTC ISO)을 `toLocalDateStr(new Date(...))`로 바꾼 뒤 월을 자른다.
+  - **장르 분포**는 "전체 / 선택 기간" 토글이 있다. 선택 기간은 독서량 카드에서 보고 있는 차트 범위(`view.chartRange`)를 따른다.
+  - **나의 독서 습관 / 추천 도서** (`ReadingInsights.tsx`, 분석은 `src/lib/reading/insights.ts`의 `analyzeReading`): 규칙 기반이라 외부 호출·비용이 없다. 최근 4주 읽은 날 수·읽은 날 평균 쪽수·요일 패턴(최근 12주)·장르 비중으로 독서 유형 7가지(견습 모험가/잠든 용사/꾸준한 수도승/몰입형 광전사/주말 원정대/틈새 탐험가/자유로운 여행자) 중 하나를 고르고, 습관 요약·독서법 팁(최대 3개, 14일 이상 기록 없는 "멈춘 책"·장르 편중·3권 이상 병렬 독서·느린 완독도 반영)·독서법 책 한 권을 보여 준다. 추천 도서는 가장 적게 읽은 장르 2권 + 가장 많이 읽은 장르 1권이고(기록이 거의 없으면 장르별 입문 책), 서재에 있는 책(부제 포함 제목 앞부분 일치)과 습관 카드의 독서법 책은 뺀다. "다른 책 보기"로 순환한다. 추천 목록은 `src/lib/reading/book-picks.ts`에 손으로 정리한 실제 국내 출간 도서다 — 책을 바꿀 땐 제목·저자를 국내판과 맞출 것.
 
 ### 캐릭터 렌더링 (`src/components/character/`)
 
-스프라이트 파일은 `public/assets/sprites/`에 위치한다. 파일명 규칙:
+원본 스프라이트 파일은 `public/assets/sprites/`에 위치한다. 파일명 규칙:
 - 캐릭터: `char_male.png`, `char_female.png`
 - 장비: `{슬롯}_{등급}.png` (예: `helmet_gold.png`, `boots_challenger.png`)
 
 슬롯 ID: `helmet` · `armor` · `cloak` · `weapon` · `shield` · `boots`  
 등급 ID: `iron` · `bronze` · `silver` · `gold` · `platinum` · `master` · `challenger`
 
-**`PixelCharacter.tsx`** — 장비 오버레이 위치는 `EQUIPMENT_POSITIONS` 상수(x/y 비율)로 제어. `cloak`은 z-index 1 (캐릭터 뒤), 나머지 장비는 z-index 3 (앞). 장비 아이콘 크기: `size * 0.30` (최소 18px).
+**원본 아이콘은 상점·장비 목록용(`EquipmentIcon`)이고, 캐릭터에는 직접 얹지 않는다.** 캐릭터에 입힌 모습은 `scripts/build-fitted-sprites.py`가 미리 만든 `public/assets/sprites/fitted/{male|female}/` 레이어를 쓴다.
+- 모든 레이어가 같은 144×144 캔버스라서 `PixelCharacter`는 위치 계산 없이 `inset: 0`으로 겹치기만 한다. 순서: cloak → base → boots → armor → helmet → shield → weapon.
+- 스크립트가 하는 일:
+  - 원본 캐릭터/아이콘의 가이드선(얇은 회색 직선)과 흰 테두리를 지운다.
+  - 셔츠·바지 안쪽을 채운다. 원본은 옷 안쪽이 투명해서 다크모드에서 옷이 검게 보였다.
+  - 몸 부위(목·손·다리·얼굴)를 픽셀 색으로 찾은 뒤 장비를 각 부위 윤곽에 맞춰 늘리고 잘라 낸다. 갑옷은 옷 영역, 부츠는 다리 윤곽에 줄 단위로 맞춘다(오른짝을 좌우 반전해 왼발에 사용). 투구는 얼굴을 뚫고, 무기는 오른손 손잡이에 맞춘다.
+- `size`가 144보다 작으면 `image-rendering: auto`로 부드럽게 축소한다. nearest 축소는 1px 윤곽선을 빠뜨린다. CharacterTab은 1:1인 144, ShopTab 미리보기는 72.
 
 **성별 선택**: `localStorage` 키 `'bq-character-gender'`에 저장. `AppShell`을 거치지 않으므로 탭 전환 후 ShopTab 진입 시 최신값 반영됨.
 
-새 스프라이트 추가 시: `public/assets/sprites/`에 파일 배치만 하면 되며 코드 변경 불필요 (파일명 규칙만 지킬 것).
+새 스프라이트 추가·수정 시: `public/assets/sprites/`에 원본을 넣고(파일명 규칙 준수) `python3 scripts/build-fitted-sprites.py`를 실행해 `fitted/` 레이어를 다시 만든다. 새 등급/부위면 스크립트의 `TIERS`/`SLOTS`에도 추가할 것. 결과는 꼭 눈으로 확인한다. 부위 감지가 색 기준이라 캐릭터 원본을 바꾸면 목·다리 위치 감지가 틀어질 수 있다.
 
 ### 환경변수
 
@@ -166,7 +180,9 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 NEXT_PUBLIC_SUPABASE_URL      # Supabase 프로젝트 URL (클라이언트)
 NEXT_PUBLIC_SUPABASE_ANON_KEY # Supabase anon key (클라이언트)
 KAKAO_REST_API_KEY            # 카카오 책 검색 API (서버 전용)
-ALADIN_TTB_KEY                # 알라딘 Open API TTBKey — 책 선택 시 공식 쪽수 조회 (서버 전용, 선택. 없으면 알라딘 조회 생략)
+NL_CERT_KEY                   # 국립중앙도서관 Open API 인증키 — 책 선택 시 ISBN 서지정보(PAGE)로 페이지 수 조회 (서버 전용, 선택. 없으면 조회 생략)
+                              # 발급: nl.go.kr 회원가입 → Open API → 인증키 신청/관리 → 담당자 승인. 2년마다 재동의 필요 (안 하면 API 중지)
+                              # 알라딘 Open API는 2026-10-30 서비스 종료 — 사용 불가
 ```
 
 `.env.local.example` 참고. Cloudflare Pages 환경변수에도 동일하게 설정 필요.
@@ -207,7 +223,7 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
   - Claude는 Anthropic 클라우드에서 접속하므로 공개 HTTPS 주소(배포 URL)가 있어야 연결된다. localhost로는 Claude 연결 불가 — 로컬 검증은 curl로 한다.
 
 - **`/api/books/search`** — 카카오 책 검색 API 프록시. `KAKAO_REST_API_KEY`를 서버에서만 사용. `?q=검색어&size=10` 쿼리 파라미터.
-- **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 알라딘 공식 쪽수를 병렬 조회해 `{ data, aladin_pages }` 반환 (알라딘 조회는 `src/lib/aladin.ts`의 `fetchAladinPageCount`, ItemLookUp `subInfo.itemPage`, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
+- **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 국립중앙도서관 페이지 수를 병렬 조회해 `{ data, official_pages }` 반환 (조회는 `src/lib/nl-isbn.ts`의 `fetchNlPageCount`, ISBN 서지정보 API `seoji/SearchApi.do`의 `PAGE` 필드를 `parseNlPage`로 숫자 변환, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
 
 ### 배포 (Cloudflare Pages)
 
@@ -215,6 +231,6 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 - Node.js 20.9+ 필요 (Next 16 최소 요구사항). CF Pages 빌드 환경의 Node 버전(`NODE_VERSION` 환경변수 또는 빌드 이미지 기본값)이 이를 만족해야 한다.
 - CF Pages 빌드 커맨드: `npx opennextjs-cloudflare build && cp .open-next/worker.js .open-next/_worker.js && cp -r .open-next/assets/. .open-next/ && printf '{"version":1,"include":["/*"],"exclude":["/_next/static/*","/_next/image/*","/favicon.ico","/assets/*"]}' > .open-next/_routes.json`
   - **현재 상태 (2026-12 기준):** Next 15.5.13이 OpenNext 지원 범위를 벗어나 CF 빌드가 전부 실패하자, 응급조치로 대시보드 빌드 커맨드의 `npx opennextjs-cloudflare build` 뒤에 `--dangerouslyUseUnsupportedNextVersion`을 붙여 두었다 (이 상태로 커밋 `5c61681` 배포 성공). 위 커맨드는 플래그를 뺀 **목표 상태**다. Next 16 업그레이드가 master에 배포된 것을 확인한 **뒤에** 대시보드에서 플래그를 제거하고, 새 커밋을 push해 플래그 없이 빌드되는지 확인할 것. 순서가 바뀌면 Next 15 빌드가 다시 실패한다.
-- 환경변수: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (빌드 시 필요), `KAKAO_REST_API_KEY`, `ALADIN_TTB_KEY` (서버사이드 전용)
+- 환경변수: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (빌드 시 필요), `KAKAO_REST_API_KEY`, `NL_CERT_KEY` (서버사이드 전용)
 - **주의:** CF Pages에서 "Retry deployment"는 해당 시점 커밋을 재빌드한다. 새 코드를 반영하려면 반드시 `git push`로 새 커밋을 트리거해야 한다.
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요
