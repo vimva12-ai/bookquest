@@ -1,27 +1,25 @@
-// ESLint 설정 — eslint-config-next 16부터 Flat Config를 직접 export하므로 FlatCompat 불필요
-import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+import { dirname } from "path";
+import { fileURLToPath } from "url";
+import { FlatCompat } from "@eslint/eslintrc";
 
-const eslintConfig = defineConfig([
-  ...nextVitals,
-  ...nextTs,
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+const compat = new FlatCompat({
+  baseDirectory: __dirname,
+});
+
+const eslintConfig = [
+  ...compat.extends("next/core-web-vitals", "next/typescript"),
   {
-    rules: {
-      // eslint-plugin-react-hooks v7(eslint-config-next 16)에서 새로 추가된 규칙.
-      // 마운트 시 localStorage/테마 읽기 등 기존 패턴 6곳이 걸리므로 우선 경고로 낮춘다.
-      "react-hooks/set-state-in-effect": "warn",
-    },
+    ignores: [
+      "node_modules/**",
+      ".next/**",
+      "out/**",
+      "build/**",
+      "next-env.d.ts",
+    ],
   },
-  globalIgnores([
-    "node_modules/**",
-    ".next/**",
-    ".open-next/**",
-    ".wrangler/**",
-    "out/**",
-    "build/**",
-    "next-env.d.ts",
-  ]),
-]);
+];
 
 export default eslintConfig;

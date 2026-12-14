@@ -1617,7 +1617,6 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
         <MemoModal
           book={memoBook}
           userId={userId}
-          books={books}
           onClose={() => setMemoBook(null)}
           onMemoCountChange={onMemoChange}
         />

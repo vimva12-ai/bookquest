@@ -1,26 +1,12 @@
 // 이 파일이 하는 일: 모든 요청에서 Supabase 세션 쿠키를 갱신하고,
 //   로그인 안 된 사용자가 보호 페이지에 접근하면 /login으로 리다이렉트
-//
-// ⚠ Next.js 16에서 `middleware` 파일명은 deprecated(→ `proxy`)지만 의도적으로 유지한다.
-//   `proxy.ts`는 Node.js 런타임 고정이고, @opennextjs/cloudflare는 Node.js 미들웨어를
-//   "experimental, not officially maintained"로 취급한다. 이 파일(Edge 런타임)은 OpenNext가
-//   공식 지원하는 경로다. OpenNext가 Node.js 미들웨어를 정식 지원하면 그때
-//   `npx @next/codemod@latest middleware-to-proxy .`로 전환할 것.
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 // 로그인 없이도 접근 가능한 경로
 const PUBLIC_PATHS = ["/login", "/auth/callback"];
 
-// 로그인 쿠키 없이 호출되는 경로 — 세션 갱신·리다이렉트를 건너뛴다
-// /api/mcp: Claude 커넥터(토큰 인증은 route에서), /.well-known: 커넥터 클라이언트의 탐색 요청이 /login HTML로 리다이렉트되지 않게
-const BYPASS_PATHS = ["/api/mcp", "/.well-known/"];
-
 export async function middleware(request: NextRequest) {
-  if (BYPASS_PATHS.some((p) => request.nextUrl.pathname.startsWith(p))) {
-    return NextResponse.next();
-  }
-
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(

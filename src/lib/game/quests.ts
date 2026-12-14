@@ -1,7 +1,6 @@
 // 이 파일이 하는 일: 날짜 시드 기반 퀘스트 자동 생성 (PRD 4-6 기반)
 
 import type { Book, ReadingLog, ReadingNote } from "@/types/database";
-import { toLocalDateStr } from "@/lib/date";
 
 export interface Quest {
   id: string;
@@ -126,13 +125,7 @@ export function generateQuests(books: Book[], userStats: UserReadingStats): Ques
     seed: number
   ): Quest[] {
     const r = seededRandom(seed);
-    // 시드 기반 Fisher–Yates 셔플. `sort(() => r() - 0.5)`는 결과가 JS 엔진(Node·Chrome·Safari)의
-    // 정렬 구현에 따라 달라져 서버/브라우저 퀘스트가 어긋나고 하이드레이션 오류가 났다.
-    const shuffled = [...pool];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(r() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
+    const shuffled = [...pool].sort(() => r() - 0.5);
     const result: Quest[] = [];
 
     for (const gen of shuffled) {
@@ -247,21 +240,20 @@ function buildQuestContext(
     }
   }
 
-  // 이번 주/달 완독 수 — completed_at은 UTC timestamptz이므로 로컬 날짜로 변환 (Critical Rules #1)
-  const completedDates = books
-    .filter((b) => b.status === "complete" && b.completed_at)
-    .map((b) => toLocalDateStr(new Date(b.completed_at!)));
+  // 이번 주/달 완독 수
+  const weekCompleted = books.filter(
+    (b) => b.status === "complete" && b.completed_at && b.completed_at.slice(0, 10) >= weekStartStr && b.completed_at.slice(0, 10) <= todayStr
+  ).length;
 
-  const weekCompleted = completedDates.filter((d) => d >= weekStartStr && d <= todayStr).length;
-
-  const monthCompleted = completedDates.filter((d) => d.startsWith(monthPrefix)).length;
+  const monthCompleted = books.filter(
+    (b) => b.status === "complete" && b.completed_at && b.completed_at.slice(0, 7) === monthPrefix
+  ).length;
 
   // 메모 카운트
   let todayMemoCount = 0;
   let weekMemoCount = 0;
   for (const note of notes) {
-    // created_at은 UTC timestamptz → 로컬 날짜로 변환 (Critical Rules #1)
-    const noteDate = toLocalDateStr(new Date(note.created_at));
+    const noteDate = note.created_at.slice(0, 10);
     if (noteDate === todayStr) todayMemoCount++;
     if (noteDate >= weekStartStr && noteDate <= todayStr) weekMemoCount++;
   }
@@ -309,8 +301,7 @@ function computeSingleProgress(quest: Quest, ctx: QuestContext): number {
     case "login":
       return 1;
     case "genre_read":
-      // "자기계발 책 읽기" — 자기계발 = insight 장르 (GENRE_INFO). 다른 장르만 읽은 날은 미완료
-      return ctx.todayGenres.has("insight") ? 1 : 0;
+      return ctx.todayGenres.size > 0 ? 1 : 0;
 
     // ── 주간 ──
     case "weekly_pages":

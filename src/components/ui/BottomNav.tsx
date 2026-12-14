@@ -1,7 +1,7 @@
-// 이 파일이 하는 일: 하단 탭 바 — 6개 탭 전환 버튼
+// 이 파일이 하는 일: 하단 탭 바 — 5개 탭 전환 버튼
 "use client";
 
-type TabId = "library" | "notes" | "character" | "shop" | "achievements" | "stats";
+type TabId = "library" | "character" | "shop" | "achievements" | "stats";
 
 interface Tab {
   id: TabId;
@@ -13,7 +13,6 @@ const TABS: Tab[] = [
   { id: "character",    icon: "⚔️", label: "캐릭터" },
   { id: "shop",         icon: "🏪", label: "상점" },
   { id: "library",      icon: "📖", label: "서재" },
-  { id: "notes",        icon: "🗒️", label: "노트" },
   { id: "achievements", icon: "🏆", label: "업적" },
   { id: "stats",        icon: "📊", label: "통계" },
 ];

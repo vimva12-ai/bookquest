@@ -120,27 +120,13 @@ export interface UserQuest {
   created_at: string;
 }
 
-// 메모 출처: 'book' = 책 정보(MemoModal)에서 작성, 'external' = 외부 앱·노트 탭에서 추가
-export type NoteSource = "book" | "external";
-
 export interface ReadingNote {
   id: string;
   user_id: string;
-  book_id: string | null;   // 외부 메모는 null
+  book_id: string;
   content: string;
   page: number | null;
   is_public: boolean;
-  source: NoteSource;
-  source_app: string | null; // 외부 메모를 보낸 앱 ('manual' | 'claude' | 'pickle' | ...)
-  created_at: string;
-}
-
-// 메모 간 링크 (방향 없음). 항상 note_a < note_b 순서로 저장
-export interface NoteLink {
-  id: string;
-  user_id: string;
-  note_a: string;
-  note_b: string;
   created_at: string;
 }
 

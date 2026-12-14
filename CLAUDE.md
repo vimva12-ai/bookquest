@@ -5,9 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-npm run dev       # 개발 서버 (Next 16부터 Turbopack이 기본, http://localhost:3000)
+npm run dev       # 개발 서버 (Turbopack, http://localhost:3000)
 npm run build     # 프로덕션 빌드 (next build; 타입 오류가 있어도 빌드는 통과할 수 있으므로 tsc 별도 실행 필요)
-npm run lint      # ESLint CLI (Next 16에서 `next lint` 제거, `next build`도 lint를 실행하지 않음)
+npm run lint      # ESLint
 npx tsc --noEmit  # 빌드 없이 타입 체크만
 npm run preview   # Cloudflare edge 환경 로컬 프리뷰 (opennextjs-cloudflare build + wrangler pages dev)
 python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이어 재생성 (Python 3 + Pillow)
@@ -23,7 +23,6 @@ python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이�
 2. **`getSupabaseBrowserClient()`를 Server Component나 SSR 가능 컴포넌트 body에서 직접 호출 금지** → `"use client"` 컴포넌트에서만 사용. SSR 시 env var 없이 실행되어 빌드 오류 발생.
 3. **EXP·골드·스트릭·스탯 변경을 탭 컴포넌트에서 직접 DB write 금지** → 반드시 AppShell의 `handleStatChange` 콜백을 통해 실행. 단, `books` 테이블 CRUD(추가/수정/삭제/목표일)는 LibraryTab에서 직접 write해도 된다.
 4. **StatsTab에서 AppShell state 변경이 자동 반영된다고 가정 금지** → StatsTab은 마운트 시 Supabase를 직접 fetch하므로 다른 탭에서 books/logs가 변경되어도 StatsTab에 즉시 반영되지 않는다. 최신 데이터를 보려면 탭 재진입(언마운트→마운트)이 필요하다.
-5. **`src/middleware.ts`를 `proxy.ts`로 바꾸지 말 것** (Next 16의 deprecation 경고·`AGENTS.md`의 "Heed deprecation notices"가 있어도) → `proxy.ts`는 Node.js 런타임 고정이고, `@opennextjs/cloudflare`는 Node.js 미들웨어를 "experimental, not officially maintained"로 취급한다. Edge 런타임 `middleware.ts`가 OpenNext 공식 지원 경로다. OpenNext가 Node.js 미들웨어를 정식 지원할 때까지 유지.
 
 ## 프리뷰 정책
 
@@ -31,7 +30,7 @@ python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이�
 
 ## Architecture Overview
 
-**Book Quest**는 RPG 요소를 결합한 독서 기록 앱이다. Next.js 16 (React 19) App Router + Supabase(PostgreSQL + Auth) + Tailwind CSS v4로 구성된다.
+**Book Quest**는 RPG 요소를 결합한 독서 기록 앱이다. Next.js 15 (React 19) App Router + Supabase(PostgreSQL + Auth) + Tailwind CSS v4로 구성된다.
 
 ### 데이터 흐름
 
@@ -45,7 +44,7 @@ python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이�
 
 - **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 한 번에 조회하고 없으면 신규 행 생성. `AppShell`에 initialData로 전달.
 - **`src/components/AppShell.tsx`** — 유일한 상태 관리 허브. `character`(프로필+스탯+장비+칭호)와 `books`, `logs`를 `useState`로 보관. 탭 전환, EXP/골드 갱신, 스트릭 업데이트, 칭호 자동 해금, 장비 구매 로직이 모두 여기 있다. 각 탭 컴포넌트는 데이터를 props로 받고 game economy mutation은 콜백으로 위임한다. `quests`는 `useMemo`로 날짜 시드 기반 생성 (DB 저장 없음). 메모 목록(`reading_notes`)은 `refreshNotes`로 별도 관리. `forgottenBooks` state에 7일 이상 미열람 중인 reading 상태 책을 저장하고 리마인드 배너를 표시한다 (하루 1회, `localStorage` 키 `'bq-reminder-date'`로 중복 방지).
-- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5. `BYPASS_PATHS`(`/api/mcp`, `/.well-known/`)는 세션 처리·리다이렉트 없이 그대로 통과시킨다 — Claude 커넥터는 쿠키 없이 Bearer 토큰으로 호출하므로 `/login` 리다이렉트가 끼면 안 된다.
+- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트.
 
 ### 인증 흐름
 
@@ -57,10 +56,10 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   → / 리다이렉트
 
 매 요청 → middleware.ts가 Supabase 세션 쿠키 갱신
-  → 미인증 시 /login 리다이렉트 (공개 경로: /login, /auth/callback / 미들웨어 우회: /api/mcp, /.well-known/)
+  → 미인증 시 /login 리다이렉트 (공개 경로: /login, /auth/callback)
 ```
 
-새 OAuth 제공자 추가 시 Supabase 대시보드 → Authentication → URL Configuration에 리다이렉트 URL 등록 필수. 현재 Redirect URLs: `https://bookquest-50n.pages.dev/auth/callback`, `http://localhost:3000/auth/callback`(로컬 로그인용, 2026-12-14 추가). 목록에 없는 주소로 로그인하면 Supabase가 Site URL(배포 사이트)로 돌려보낸다.
+새 OAuth 제공자 추가 시 Supabase 대시보드 → Authentication → URL Configuration에 리다이렉트 URL 등록 필수.
 
 ### Supabase 클라이언트 두 가지
 
@@ -77,9 +76,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 | `user_stats` | 4종 스탯 (wisdom/empathy/insight/creation) |
 | `books` | 책 목록. `target_date DATE` — 완독 목표일 (nullable) |
 | `reading_logs` | 페이지 기록. `genre` 컬럼 포함 — 책 삭제 후에도 스탯 보존 목적. `book_id`는 `ON DELETE SET NULL` |
-| `reading_notes` | 메모. `source` = `'book'`(책 정보에서 쓴 메모, `book_id` 필수) / `'external'`(책과 무관한 외부 메모, `book_id` NULL) — CHECK 제약으로 강제. `source_app`(외부 메모 출처: `manual`/`claude`/`pickle`…), `page INT NULL`, `is_public BOOL`. `book_id`는 `ON DELETE CASCADE` |
-| `note_links` | 메모 간 링크(방향 없음). 항상 `note_a < note_b`로 저장(`src/lib/notes.ts`의 `orderPair`) + UNIQUE. 양쪽 메모 삭제 시 CASCADE. RLS: 본인 링크만, 양쪽 메모 모두 본인 소유일 때만 생성 |
-| `connector_tokens` | Claude 커넥터 연결 토큰. 원문은 만들 때 한 번만 화면에 보여주고 DB에는 `token_hash`(SHA-256 hex) + `token_hint`(끝 4자리)만 저장. RLS: 본인 토큰 조회/생성/삭제만 (수정 정책 없음 — `last_used_at`은 함수가 갱신) |
+| `reading_notes` | 책별 메모. `page INT NULL`, `is_public BOOL`. `book_id`는 `ON DELETE CASCADE` |
 | `user_equipment` | 장비 6부위 (유저당 1행) |
 | `user_titles` | 해금된 칭호 목록 |
 | `community_book_info` | ISBN 기준 공유 페이지 정보. `page_entries JSONB`에 `[{pages, count}]` 배열 저장. RLS: 누구나 읽기, 인증 사용자만 쓰기 |
@@ -90,10 +87,6 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 3. `supabase-migration-kakao.sql` — books에 isbn/publisher/cover_url/description 컬럼
 4. `supabase-migration-memos.sql` — reading_notes 테이블
 5. `supabase-migration-target-date.sql` — books.target_date 컬럼
-6. `supabase-migration-memo-links.sql` — reading_notes.source/source_app, book_id NULL 허용, note_links 테이블. **코드 배포 전에 먼저 실행**해야 한다 (안 하면 퀘스트 메모 집계·노트 탭이 동작하지 않음)
-7. `supabase-migration-claude-connector.sql` — connector_tokens 테이블 + `connector_user_id`(내부 전용, anon/authenticated 실행 권한 회수) + `mcp_*` SECURITY DEFINER 함수 5개(anon 실행 가능, 토큰 필수). 6번 다음에 실행.
-
-6·7번은 2026-12-14에 운영 DB에 적용 완료 (기존 메모 49개 모두 `source='book'`으로 백필 확인). 둘 다 여러 번 실행해도 안전하다.
 
 ### 게임 로직 (`src/lib/game/`)
 
@@ -103,7 +96,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 | `stats.ts` | 장르↔스탯 매핑(`GENRE_INFO`), 장비 7등급 상수(`EQUIPMENT_TIERS`), 부위 6종(`EQUIPMENT_SLOTS`). `PAGES_PER_STAT=50` (50p당 스탯 +1) |
 | `titles.ts` | 칭호 정의. `buildTitleContext()` → `getNewlyUnlockedTitles()`로 신규 해금 확인 |
 | `achievements.ts` | 28개 업적 정의. `AchievementStats` 인터페이스로 진행도 계산. **`memoCount`는 현재 항상 0** — `MemoModal`(메모 CRUD)은 완전히 구현됐으나 AppShell의 `achievementStats` 계산에서 `reading_notes`를 집계하지 않아 메모 관련 업적(예: `memo_10`)은 달성 불가 상태. |
-| `quests.ts` | 날짜 시드 기반 의사난수로 일/주/월 퀘스트 3개씩 생성. 같은 날짜면 항상 같은 퀘스트. 셔플은 시드 기반 Fisher–Yates — **`sort(() => r() - 0.5)` 금지**(정렬 결과가 JS 엔진마다 달라 서버(Node/workerd)와 브라우저(Chrome/Safari)의 퀘스트가 어긋나고 하이드레이션 오류가 난다). **DB 저장 없음 — 클라이언트에서 실시간 계산**. 실제 읽기 통계가 없을 때 `DEFAULT_USER_READING_STATS` 상수를 폴백으로 사용. 메모 퀘스트는 **책 메모만** 집계한다 (`AppShell.refreshNotes`가 `source = 'book'`으로 필터, 외부 메모는 퀘스트·EXP 미반영). |
+| `quests.ts` | 날짜 시드 기반 의사난수로 일/주/월 퀘스트 3개씩 생성. 같은 날짜면 항상 같은 퀘스트. **DB 저장 없음 — 클라이언트에서 실시간 계산**. 실제 읽기 통계가 없을 때 `DEFAULT_USER_READING_STATS` 상수를 폴백으로 사용. |
 
 ### 스탯 계산 방식
 
@@ -122,7 +115,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 ### 탭 구조
 
-`TabId` 타입: `"library" | "notes" | "character" | "shop" | "achievements" | "stats"`
+`TabId` 타입: `"library" | "character" | "shop" | "achievements" | "stats"`
 
 대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다. AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
 
@@ -136,20 +129,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - **완독 목표일**: `target_date`를 책 추가 시 또는 카드의 "목표일" 버튼으로 독립 설정 가능. 목표일 당일 포함해서 `daysLeft + 1`일로 일일 페이지를 나눈다.
   - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 국립중앙도서관 페이지 수(`official_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다. 국립중앙도서관 값을 보여주는 힌트에는 이용약관상 "출처: 국립중앙도서관 OpenAPI" 표시가 필수다.
   - **서재 정렬**: 완독 책 맨 아래 → 목표일 있는 책 우선 → 최근 읽은 책 우선.
-- **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함. 저장 시 `source`를 지정하지 않으므로 DB 기본값 `'book'`이 들어간다. 각 메모의 "🔗 연결"로 다른 메모(다른 책 메모·외부 메모)와 링크.
-- **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모 / 🕸️ 연결 지도" 세 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
-- **연결 지도** (`src/components/notes/NoteGraphView.tsx`, 배치는 `src/lib/note-graph-layout.ts`) — 책(회색 큰 점) 주위에 그 책 메모(초록)가 점선으로 모이고, 외부 메모는 주황, 직접 연결(`note_links`)은 진한 실선. 연결이 0개여도 구조가 보이도록 책 묶음을 넣었다. "연결된 메모만" 필터, 점 탭 → 아래 카드 + "🔗 연결"(LinkPickerModal). 끌기=이동, 두 손가락/휠=확대, ＋/－/⤢ 버튼.
-  - 배치는 `d3-force`를 **그리기 전에 300틱 돌린 정적 배치**다(애니메이션 없음, 같은 데이터면 같은 모양). 점 끌어 옮기기는 없다.
-  - 글자는 확대 배율·화면 폭과 상관없이 화면 px로 고정(`unitsPerPx`를 ResizeObserver로 측정)하고, 배경색 테두리(`paint-order: stroke`)로 점 위에서도 읽히게 한다. 화면 맞춤 경계에 책 이름 폭(`LABEL_UNITS_PER_CHAR`)을 넣어 가장자리 이름이 잘리지 않게 한다.
-  - 휠 리스너는 passive가 아니어야 해서 `addEventListener`로 직접 등록한다. 빈 상태에서는 svg가 사라지므로 `hasNodes`에 의존해 다시 등록한다.
-- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·`linkWikiTargets`·`notesMentioning`·출처 라벨), `src/lib/wikilinks.ts`([[링크]] 파싱), `src/components/notes/`(`useNoteGraph` 훅 — `notes`/`links`/`linkMap`/`noteById`/`refIndex`, `LinkPickerModal`, `LinkedNotes`, `WikiTextarea`, `NoteText`, `NoteDetailModal`). NotesTab과 MemoModal이 함께 쓴다.
-- **[[링크]]** (옵시디언식) — 메모 입력창(`WikiTextarea`)에서 `[[`를 치거나 "[[ ]] 메모 링크" 버튼을 누르면 메모 검색 목록이 뜨고, 고르면 본문에 `[[대상 본문 앞 18자…|대상 id 앞 8자]]`가 들어간다. 메모에 제목이 없어서 표시 글자를 앞에 둔다(편집창에서 읽히게).
-  - **연결의 기준은 `note_links`**. 저장(추가·수정) 때 `linkWikiTargets`가 본문의 [[ ]] 대상과 연결을 **추가만** 한다. 본문에서 지워도 연결은 남고, 해제는 🔗 연결 화면에서 한다. 대상 메모를 고쳐도 표시 글자는 그대로지만 id로 찾으므로 링크는 동작한다. 대상이 지워지면 취소선.
-  - 화면 표시는 `NoteText`(누르면 그 메모 상세), 미리보기·검색·공유 문구는 `plainNoteText`로 `|id`를 뺀다. MCP(`search_memos`)는 본문 원문 그대로 돌려준다.
-  - 커서 이동은 `useLayoutEffect`로 새 값이 그려진 직후에 한다 — `requestAnimationFrame`은 백그라운드 탭에서 멈추고, 그리기 전에 옮기면 커서가 튄다. 한글 조합 중 Enter(`isComposing`)는 항목 선택으로 쓰지 않는다.
-  - Tailwind v4에서 `block`과 `line-clamp-*`를 같이 쓰면 `block`이 이겨 말줄임이 안 된다 — `line-clamp`만 쓸 것.
-- **메모 상세** (`NoteDetailModal`, z-[55]: MemoModal 위·LinkPickerModal 아래) — 메모 본문/[[링크]]/연결 목록을 누르면 열린다. 본문 + 주변 지도(가운데=이 메모, 안쪽 원=연결된 메모, 바깥 원=그 메모들의 연결) + "연결된 메모"(= `note_links` 연결 ∪ 본문에서 서로 [[ ]]로 가리키는 메모, "↗ 언급함/↩ 언급됨/· 연결 전" 표시). 안에서 이동한 기록을 쌓아 "← 뒤로". 노트 탭 목록·연결 지도("열기")·책 메모 창(MemoModal)에서 연다.
-- **`ClaudeConnectModal.tsx`** (`src/components/notes/`) — 노트 탭 "🤖 Claude 연결" 버튼. `bq_` + 32바이트 랜덤(base64url) 토큰을 브라우저에서 만들고 `crypto.subtle`로 SHA-256 해시해 `connector_tokens`에 insert. 원문은 이 화면에서 한 번만 보여준다. 커넥터 URL(`{origin}/api/mcp`)·헤더(`Authorization: Bearer bq_…`) 안내와 토큰 목록/삭제("연결 끊기")를 포함.
+- **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함.
 - **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음.
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.
 - **`ShopTab.tsx`** — 장비 구매. 슬롯 탭 전환 시 `previewTier` state가 리셋되며, 등급 행 클릭 시 미리보기 캐릭터에 즉시 반영. 구매 버튼만 `e.stopPropagation()`으로 미리보기 클릭과 분리.
@@ -226,21 +206,13 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 
 ### API Routes (`src/app/api/`)
 
-- **`/api/mcp`** — Claude 커스텀 커넥터용 원격 MCP 서버 (Streamable HTTP, stateless, JSON-RPC 2.0, tools만). POST만 받고 GET/DELETE는 405. `Authorization: Bearer bq_…` 헤더 필수 — 없거나 틀리면 401 (`WWW-Authenticate: Bearer realm="bookquest"`, `resource_metadata` 없음 → Claude가 OAuth를 시작하지 않음). 본문 100KB 초과는 413.
-  - 프로토콜 처리는 `src/lib/mcp/server.ts`의 `handleMcpBody` (DB 무관, `McpBackend` 인터페이스로 주입). route는 anon 키 `@supabase/supabase-js` 클라이언트로 `mcp_*` RPC만 호출한다 — service role 키 불필요. RPC 오류 SQLSTATE `28000` → 401, `22023` → 도구 결과 `isError`.
-  - 도구 4개: `add_memo`(외부 메모, `source_app='claude'`), `search_memos`(내용·책 제목 검색, 최대 50), `list_books`, `link_memos`.
-  - 공식 MCP SDK는 쓰지 않는다 — express/hono/ajv를 끌고 오고 ajv의 `new Function`은 Workers에서 막힌다.
-  - Claude는 Anthropic 클라우드에서 접속하므로 공개 HTTPS 주소(배포 URL)가 있어야 연결된다. localhost로는 Claude 연결 불가 — 로컬 검증은 curl로 한다.
-
 - **`/api/books/search`** — 카카오 책 검색 API 프록시. `KAKAO_REST_API_KEY`를 서버에서만 사용. `?q=검색어&size=10` 쿼리 파라미터.
 - **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 국립중앙도서관 페이지 수를 병렬 조회해 `{ data, official_pages }` 반환 (조회는 `src/lib/nl-isbn.ts`의 `fetchNlPageCount`, ISBN 서지정보 API `seoji/SearchApi.do`의 `PAGE` 필드를 `parseNlPage`로 숫자 변환, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
 
 ### 배포 (Cloudflare Pages)
 
-- 어댑터: `@opennextjs/cloudflare` (`open-next.config.ts` 참고). OpenNext는 지원 기간이 끝난 Next 메이저(출시 2년 초과)를 빌드 거부하므로 Next·OpenNext·wrangler를 함께 최신으로 유지한다. `--dangerouslyUseUnsupportedNextVersion` 플래그는 임시방편일 뿐이다.
-- Node.js 20.9+ 필요 (Next 16 최소 요구사항). 저장소 루트의 `.node-version`(22)으로 CF Pages 빌드의 Node 버전을 고정한다 (대시보드 `NODE_VERSION` 환경변수가 있으면 그쪽이 우선 — 그 값도 20.9 이상이어야 한다).
+- 어댑터: `@opennextjs/cloudflare` (`open-next.config.ts` 참고)
 - CF Pages 빌드 커맨드: `npx opennextjs-cloudflare build && cp .open-next/worker.js .open-next/_worker.js && cp -r .open-next/assets/. .open-next/ && printf '{"version":1,"include":["/*"],"exclude":["/_next/static/*","/_next/image/*","/favicon.ico","/assets/*"]}' > .open-next/_routes.json`
-  - **현재 상태 (2026-12 기준):** Next 15.5.13이 OpenNext 지원 범위를 벗어나 CF 빌드가 전부 실패하자, 응급조치로 대시보드 빌드 커맨드의 `npx opennextjs-cloudflare build` 뒤에 `--dangerouslyUseUnsupportedNextVersion`을 붙여 두었다 (이 상태로 커밋 `5c61681` 배포 성공). 위 커맨드는 플래그를 뺀 **목표 상태**다. Next 16 업그레이드가 master에 배포된 것을 확인한 **뒤에** 대시보드에서 플래그를 제거하고, 새 커밋을 push해 플래그 없이 빌드되는지 확인할 것. 순서가 바뀌면 Next 15 빌드가 다시 실패한다.
 - 환경변수: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (빌드 시 필요), `KAKAO_REST_API_KEY`, `NL_CERT_KEY` (서버사이드 전용)
 - **주의:** CF Pages에서 "Retry deployment"는 해당 시점 커밋을 재빌드한다. 새 코드를 반영하려면 반드시 `git push`로 새 커밋을 트리거해야 한다.
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요

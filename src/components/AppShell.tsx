@@ -10,7 +10,6 @@ import { ShopTab } from "@/components/tabs/ShopTab";
 import { AchievementsTab } from "@/components/tabs/AchievementsTab";
 import { QuestPanel } from "@/components/tabs/QuestPanel";
 import { StatsTab } from "@/components/tabs/StatsTab";
-import { NotesTab } from "@/components/tabs/NotesTab";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { getLevelFromExp } from "@/lib/game/exp";
 import { toLocalDateStr } from "@/lib/date";
@@ -109,13 +108,12 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId }
     if (data) setLogs(data as ReadingLog[]);
   }, [supabase, userId]);
 
-  // 메모 새로고침 (퀘스트 연동용) — 책 메모만 집계. 외부 메모는 퀘스트·EXP에 반영하지 않음
+  // 메모 새로고침 (퀘스트 연동용)
   const refreshNotes = useCallback(async () => {
     const { data } = await supabase
       .from("reading_notes")
       .select("*")
-      .eq("user_id", userId)
-      .eq("source", "book");
+      .eq("user_id", userId);
     if (data) setNotes(data as ReadingNote[]);
   }, [supabase, userId]);
 
@@ -365,9 +363,6 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId }
                 onMemoChange={refreshNotes}
               />
             </div>
-          )}
-          {activeTab === "notes" && (
-            <NotesTab userId={userId} books={books} />
           )}
           {activeTab === "character" && (
             <CharacterTab
