@@ -1,6 +1,7 @@
 // 이 파일이 하는 일: 날짜 시드 기반 퀘스트 자동 생성 (PRD 4-6 기반)
 
 import type { Book, ReadingLog, ReadingNote } from "@/types/database";
+import { toLocalDateStr } from "@/lib/date";
 
 export interface Quest {
   id: string;
@@ -253,7 +254,8 @@ function buildQuestContext(
   let todayMemoCount = 0;
   let weekMemoCount = 0;
   for (const note of notes) {
-    const noteDate = note.created_at.slice(0, 10);
+    // created_at은 UTC timestamptz → 로컬 날짜로 변환 (Critical Rules #1)
+    const noteDate = toLocalDateStr(new Date(note.created_at));
     if (noteDate === todayStr) todayMemoCount++;
     if (noteDate >= weekStartStr && noteDate <= todayStr) weekMemoCount++;
   }

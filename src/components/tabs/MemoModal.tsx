@@ -1,21 +1,35 @@
-// 이 파일이 하는 일: 책별 메모 목록 모달 — 메모 추가/수정/삭제/공유 기능
+// 이 파일이 하는 일: 책별 메모 목록 모달 — 메모 추가/수정/삭제/공유 + 다른 메모와 연결(링크)
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useNoteGraph } from "@/components/notes/useNoteGraph";
+import { LinkPickerModal } from "@/components/notes/LinkPickerModal";
+import { LinkedNotes } from "@/components/notes/LinkedNotes";
 import type { Book, ReadingNote } from "@/types/database";
 
 interface Props {
   book: Book;
   userId: string;
+  books?: Book[];               // 연결된 메모의 책 제목 표시용
   onClose: () => void;
   onMemoCountChange?: () => void;
 }
 
-export function MemoModal({ book, userId, onClose, onMemoCountChange }: Props) {
+export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: Props) {
   const supabase = getSupabaseBrowserClient();
   const [memos, setMemos] = useState<ReadingNote[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // 메모 연결(링크) — 다른 책 메모·외부 메모까지 포함한 전체 메모 그래프
+  const graph = useNoteGraph(userId);
+  const [pickerMemoId, setPickerMemoId] = useState<string | null>(null);
+  const bookTitleById = useMemo(() => {
+    const map = new Map((books ?? []).map((b) => [b.id, b.title]));
+    map.set(book.id, book.title);
+    return map;
+  }, [books, book.id, book.title]);
+  const pickerMemo = pickerMemoId ? graph.noteById.get(pickerMemoId) : undefined;
 
   // 입력 상태
   const [content, setContent] = useState("");
@@ -74,6 +88,7 @@ export function MemoModal({ book, userId, onClose, onMemoCountChange }: Props) {
     setIsPublic(false);
     setSaving(false);
     await fetchMemos();
+    await graph.reload();
     onMemoCountChange?.();
   }
 
@@ -81,6 +96,7 @@ export function MemoModal({ book, userId, onClose, onMemoCountChange }: Props) {
     await supabase.from("reading_notes").delete().eq("id", id);
     setDeleteConfirmId(null);
     await fetchMemos();
+    await graph.reload();
     onMemoCountChange?.();
   }
 
@@ -100,6 +116,13 @@ export function MemoModal({ book, userId, onClose, onMemoCountChange }: Props) {
     }).eq("id", editingId);
     setEditingId(null);
     await fetchMemos();
+    await graph.reload();
+  }
+
+  async function handleToggleLink(targetId: string, currentlyLinked: boolean) {
+    if (!pickerMemoId) return;
+    const message = await graph.toggleLink(pickerMemoId, targetId, currentlyLinked);
+    if (message) setShareToast(message);
   }
 
   function buildShareText(memo: ReadingNote): string {
@@ -300,6 +323,12 @@ export function MemoModal({ book, userId, onClose, onMemoCountChange }: Props) {
                           ) : (
                             <>
                               <button
+                                onClick={() => setPickerMemoId(memo.id)}
+                                className="text-[10px] px-2 py-0.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
+                              >
+                                🔗 연결
+                              </button>
+                              <button
                                 onClick={() => handleShare(memo)}
                                 className="text-[10px] px-2 py-0.5 rounded-lg text-[#4A7A8A] hover:bg-[#4A7A8A]/10 transition-colors"
                               >
@@ -321,6 +350,11 @@ export function MemoModal({ book, userId, onClose, onMemoCountChange }: Props) {
                           )}
                         </div>
                       </div>
+                      <LinkedNotes
+                        linkedIds={graph.linkMap.get(memo.id)}
+                        noteById={graph.noteById}
+                        bookTitleById={bookTitleById}
+                      />
                     </div>
                   )}
                 </div>
@@ -329,9 +363,21 @@ export function MemoModal({ book, userId, onClose, onMemoCountChange }: Props) {
           )}
         </div>
 
+        {/* 메모 연결 선택 모달 */}
+        {pickerMemo && (
+          <LinkPickerModal
+            sourceNote={pickerMemo}
+            notes={graph.notes}
+            bookTitleById={bookTitleById}
+            linkedIds={graph.linkMap.get(pickerMemo.id) ?? new Set()}
+            onToggle={handleToggleLink}
+            onClose={() => setPickerMemoId(null)}
+          />
+        )}
+
         {/* 공유 토스트 */}
         {shareToast && (
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg">
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-[70] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg">
             {shareToast}
           </div>
         )}

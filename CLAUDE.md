@@ -76,7 +76,8 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 | `user_stats` | 4종 스탯 (wisdom/empathy/insight/creation) |
 | `books` | 책 목록. `target_date DATE` — 완독 목표일 (nullable) |
 | `reading_logs` | 페이지 기록. `genre` 컬럼 포함 — 책 삭제 후에도 스탯 보존 목적. `book_id`는 `ON DELETE SET NULL` |
-| `reading_notes` | 책별 메모. `page INT NULL`, `is_public BOOL`. `book_id`는 `ON DELETE CASCADE` |
+| `reading_notes` | 메모. `source` = `'book'`(책 정보에서 쓴 메모, `book_id` 필수) / `'external'`(책과 무관한 외부 메모, `book_id` NULL) — CHECK 제약으로 강제. `source_app`(외부 메모 출처: `manual`/`claude`/`pickle`…), `page INT NULL`, `is_public BOOL`. `book_id`는 `ON DELETE CASCADE` |
+| `note_links` | 메모 간 링크(방향 없음). 항상 `note_a < note_b`로 저장(`src/lib/notes.ts`의 `orderPair`) + UNIQUE. 양쪽 메모 삭제 시 CASCADE. RLS: 본인 링크만, 양쪽 메모 모두 본인 소유일 때만 생성 |
 | `user_equipment` | 장비 6부위 (유저당 1행) |
 | `user_titles` | 해금된 칭호 목록 |
 | `community_book_info` | ISBN 기준 공유 페이지 정보. `page_entries JSONB`에 `[{pages, count}]` 배열 저장. RLS: 누구나 읽기, 인증 사용자만 쓰기 |
@@ -87,6 +88,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 3. `supabase-migration-kakao.sql` — books에 isbn/publisher/cover_url/description 컬럼
 4. `supabase-migration-memos.sql` — reading_notes 테이블
 5. `supabase-migration-target-date.sql` — books.target_date 컬럼
+6. `supabase-migration-memo-links.sql` — reading_notes.source/source_app, book_id NULL 허용, note_links 테이블. **코드 배포 전에 먼저 실행**해야 한다 (안 하면 퀘스트 메모 집계·노트 탭이 동작하지 않음)
 
 ### 게임 로직 (`src/lib/game/`)
 
@@ -96,7 +98,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 | `stats.ts` | 장르↔스탯 매핑(`GENRE_INFO`), 장비 7등급 상수(`EQUIPMENT_TIERS`), 부위 6종(`EQUIPMENT_SLOTS`). `PAGES_PER_STAT=50` (50p당 스탯 +1) |
 | `titles.ts` | 칭호 정의. `buildTitleContext()` → `getNewlyUnlockedTitles()`로 신규 해금 확인 |
 | `achievements.ts` | 28개 업적 정의. `AchievementStats` 인터페이스로 진행도 계산. **`memoCount`는 현재 항상 0** — `MemoModal`(메모 CRUD)은 완전히 구현됐으나 AppShell의 `achievementStats` 계산에서 `reading_notes`를 집계하지 않아 메모 관련 업적(예: `memo_10`)은 달성 불가 상태. |
-| `quests.ts` | 날짜 시드 기반 의사난수로 일/주/월 퀘스트 3개씩 생성. 같은 날짜면 항상 같은 퀘스트. **DB 저장 없음 — 클라이언트에서 실시간 계산**. 실제 읽기 통계가 없을 때 `DEFAULT_USER_READING_STATS` 상수를 폴백으로 사용. |
+| `quests.ts` | 날짜 시드 기반 의사난수로 일/주/월 퀘스트 3개씩 생성. 같은 날짜면 항상 같은 퀘스트. **DB 저장 없음 — 클라이언트에서 실시간 계산**. 실제 읽기 통계가 없을 때 `DEFAULT_USER_READING_STATS` 상수를 폴백으로 사용. 메모 퀘스트는 **책 메모만** 집계한다 (`AppShell.refreshNotes`가 `source = 'book'`으로 필터, 외부 메모는 퀘스트·EXP 미반영). |
 
 ### 스탯 계산 방식
 
@@ -115,7 +117,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 ### 탭 구조
 
-`TabId` 타입: `"library" | "character" | "shop" | "achievements" | "stats"`
+`TabId` 타입: `"library" | "notes" | "character" | "shop" | "achievements" | "stats"`
 
 대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `gold`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다. AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
 
@@ -129,7 +131,9 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - **완독 목표일**: `target_date`를 책 추가 시 또는 카드의 "목표일" 버튼으로 독립 설정 가능. 목표일 당일 포함해서 `daysLeft + 1`일로 일일 페이지를 나눈다.
   - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 알라딘 공식 쪽수(`aladin_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다.
   - **서재 정렬**: 완독 책 맨 아래 → 목표일 있는 책 우선 → 최근 읽은 책 우선.
-- **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함.
+- **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함. 저장 시 `source`를 지정하지 않으므로 DB 기본값 `'book'`이 들어간다. 각 메모의 "🔗 연결"로 다른 메모(다른 책 메모·외부 메모)와 링크.
+- **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모" 두 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
+- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·출처 라벨), `src/components/notes/`(`useNoteGraph` 훅, `LinkPickerModal`, `LinkedNotes`). NotesTab과 MemoModal이 함께 쓴다.
 - **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음.
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.
 - **`ShopTab.tsx`** — 장비 구매. 슬롯 탭 전환 시 `previewTier` state가 리셋되며, 등급 행 클릭 시 미리보기 캐릭터에 즉시 반영. 구매 버튼만 `e.stopPropagation()`으로 미리보기 클릭과 분리.
