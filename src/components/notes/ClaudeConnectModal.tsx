@@ -130,12 +130,20 @@ export function ClaudeConnectModal({ userId, onClose }: Props) {
                 <code className="block break-all text-[11px] bg-white dark:bg-[#1A1F1A] rounded-lg px-2 py-1.5 select-all">
                   {newToken}
                 </code>
-                <button
-                  onClick={() => copy(`Bearer ${newToken}`, "헤더 값")}
-                  className="mt-2 w-full py-1.5 rounded-lg bg-[#3D5A3E] text-white font-medium"
-                >
-                  헤더 값(Bearer 포함) 복사
-                </button>
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => copy(`Bearer ${newToken}`, "헤더 값")}
+                    className="py-1.5 rounded-lg bg-[#3D5A3E] text-white font-medium"
+                  >
+                    헤더 값 복사 (Bearer 포함)
+                  </button>
+                  <button
+                    onClick={() => copy(newToken, "토큰")}
+                    className="py-1.5 rounded-lg bg-white dark:bg-[#1A1F1A] text-[#3D5A3E] dark:text-[#6BA368] font-medium"
+                  >
+                    토큰만 복사
+                  </button>
+                </div>
               </div>
             ) : (
               <button
@@ -160,8 +168,13 @@ export function ClaudeConnectModal({ userId, onClose }: Props) {
                 </button>
               </li>
               <li>
-                요청 헤더 이름 <code className="px-1 rounded bg-gray-100 dark:bg-gray-800">Authorization</code>, 값은 위에서
-                복사한 <code className="px-1 rounded bg-gray-100 dark:bg-gray-800">Bearer bq_…</code>
+                <b>요청 헤더(Request headers)</b>에 이름{" "}
+                <code className="px-1 rounded bg-gray-100 dark:bg-gray-800">Authorization</code>, 값은 위에서 복사한{" "}
+                <code className="px-1 rounded bg-gray-100 dark:bg-gray-800">Bearer bq_…</code> (안 보이면 <b>고급(Advanced)</b>을 펼치세요)
+                <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-0.5">
+                  인증 방식에서 <b>API 키</b>를 고르고 &ldquo;Authorization: Bearer&rdquo;로 보내게 했다면, Bearer 없이 <b>토큰만</b> 넣으세요.
+                  인증 설정은 추가한 뒤엔 못 바꿔서, 틀렸으면 커넥터를 지우고 다시 추가해야 해요.
+                </p>
               </li>
               <li>Claude에게 &ldquo;이거 북퀘스트에 메모해줘&rdquo;라고 말해 보세요</li>
             </ol>
