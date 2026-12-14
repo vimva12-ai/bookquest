@@ -238,7 +238,7 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 ### 배포 (Cloudflare Pages)
 
 - 어댑터: `@opennextjs/cloudflare` (`open-next.config.ts` 참고). OpenNext는 지원 기간이 끝난 Next 메이저(출시 2년 초과)를 빌드 거부하므로 Next·OpenNext·wrangler를 함께 최신으로 유지한다. `--dangerouslyUseUnsupportedNextVersion` 플래그는 임시방편일 뿐이다.
-- Node.js 20.9+ 필요 (Next 16 최소 요구사항). CF Pages 빌드 환경의 Node 버전(`NODE_VERSION` 환경변수 또는 빌드 이미지 기본값)이 이를 만족해야 한다.
+- Node.js 20.9+ 필요 (Next 16 최소 요구사항). 저장소 루트의 `.node-version`(22)으로 CF Pages 빌드의 Node 버전을 고정한다 (대시보드 `NODE_VERSION` 환경변수가 있으면 그쪽이 우선 — 그 값도 20.9 이상이어야 한다).
 - CF Pages 빌드 커맨드: `npx opennextjs-cloudflare build && cp .open-next/worker.js .open-next/_worker.js && cp -r .open-next/assets/. .open-next/ && printf '{"version":1,"include":["/*"],"exclude":["/_next/static/*","/_next/image/*","/favicon.ico","/assets/*"]}' > .open-next/_routes.json`
   - **현재 상태 (2026-12 기준):** Next 15.5.13이 OpenNext 지원 범위를 벗어나 CF 빌드가 전부 실패하자, 응급조치로 대시보드 빌드 커맨드의 `npx opennextjs-cloudflare build` 뒤에 `--dangerouslyUseUnsupportedNextVersion`을 붙여 두었다 (이 상태로 커밋 `5c61681` 배포 성공). 위 커맨드는 플래그를 뺀 **목표 상태**다. Next 16 업그레이드가 master에 배포된 것을 확인한 **뒤에** 대시보드에서 플래그를 제거하고, 새 커밋을 push해 플래그 없이 빌드되는지 확인할 것. 순서가 바뀌면 Next 15 빌드가 다시 실패한다.
 - 환경변수: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (빌드 시 필요), `KAKAO_REST_API_KEY`, `NL_CERT_KEY` (서버사이드 전용)
