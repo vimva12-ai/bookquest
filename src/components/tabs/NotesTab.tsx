@@ -1,6 +1,6 @@
 // 이 파일이 하는 일: 노트 탭 — 책 메모 / 외부 메모를 나눠 보여주고, 메모끼리 연결(링크)한다
 // - 책 메모: 서재의 📝 메모(MemoModal)에서 작성. 여기서는 보기 + 연결만
-// - 외부 메모: 책과 무관한 메모. 여기서 직접 추가/수정/삭제 (이후 외부 앱 연동으로도 들어올 예정)
+// - 외부 메모: 책과 무관한 메모. 여기서 직접 추가/수정/삭제하거나, Claude 커넥터(/api/mcp)로 들어온다
 // 외부 메모는 퀘스트·EXP에 반영하지 않는다 (AppShell.refreshNotes가 책 메모만 집계)
 "use client";
 
@@ -10,6 +10,7 @@ import { formatNoteDate, noteOriginLabel } from "@/lib/notes";
 import { useNoteGraph } from "@/components/notes/useNoteGraph";
 import { LinkPickerModal } from "@/components/notes/LinkPickerModal";
 import { LinkedNotes } from "@/components/notes/LinkedNotes";
+import { ClaudeConnectModal } from "@/components/notes/ClaudeConnectModal";
 import type { Book, NoteSource } from "@/types/database";
 
 interface Props {
@@ -24,6 +25,7 @@ export function NotesTab({ userId, books }: Props) {
   const [section, setSection] = useState<NoteSource>("book");
   const [pickerNoteId, setPickerNoteId] = useState<string | null>(null);
   const [toast, setToast] = useState("");
+  const [showConnect, setShowConnect] = useState(false);
 
   // 외부 메모 입력/수정/삭제 상태
   const [content, setContent] = useState("");
@@ -98,11 +100,19 @@ export function NotesTab({ userId, books }: Props) {
   return (
     <div className="flex flex-col gap-4">
       {/* 제목 + 섹션 전환 */}
-      <div>
-        <h1 className="text-lg font-bold text-gray-800 dark:text-gray-100">🗒️ 노트</h1>
-        <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
-          메모끼리 연결해서 생각을 이어보세요
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-bold text-gray-800 dark:text-gray-100">🗒️ 노트</h1>
+          <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+            메모끼리 연결해서 생각을 이어보세요
+          </p>
+        </div>
+        <button
+          onClick={() => setShowConnect(true)}
+          className="flex-shrink-0 text-xs px-3 py-1.5 rounded-full bg-white dark:bg-[#242B24] text-[#3D5A3E] dark:text-[#6BA368] shadow-sm hover:shadow transition-shadow"
+        >
+          🤖 Claude 연결
+        </button>
       </div>
 
       <div className="grid grid-cols-2 gap-1 p-1 bg-gray-100 dark:bg-[#1A1F1A] rounded-xl">
@@ -154,7 +164,7 @@ export function NotesTab({ userId, books }: Props) {
         <p className="text-xs text-gray-400 text-center py-8 leading-relaxed whitespace-pre-line">
           {section === "book"
             ? "아직 책 메모가 없어요.\n서재에서 책의 📝 메모 버튼으로 적어보세요."
-            : "아직 외부 메모가 없어요."}
+            : "아직 외부 메모가 없어요.\n위에서 직접 적거나, 🤖 Claude 연결 후 Claude에게 메모를 부탁해 보세요."}
         </p>
       ) : (
         <div className="flex flex-col gap-3">
@@ -266,6 +276,8 @@ export function NotesTab({ userId, books }: Props) {
           onClose={() => setPickerNoteId(null)}
         />
       )}
+
+      {showConnect && <ClaudeConnectModal userId={userId} onClose={() => setShowConnect(false)} />}
 
       {toast && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[70] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg whitespace-nowrap">

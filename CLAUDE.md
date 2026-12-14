@@ -44,7 +44,7 @@ npm run preview   # Cloudflare edge 환경 로컬 프리뷰 (opennextjs-cloudfla
 
 - **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 한 번에 조회하고 없으면 신규 행 생성. `AppShell`에 initialData로 전달.
 - **`src/components/AppShell.tsx`** — 유일한 상태 관리 허브. `character`(프로필+스탯+장비+칭호)와 `books`, `logs`를 `useState`로 보관. 탭 전환, EXP/골드 갱신, 스트릭 업데이트, 칭호 자동 해금, 장비 구매 로직이 모두 여기 있다. 각 탭 컴포넌트는 데이터를 props로 받고 game economy mutation은 콜백으로 위임한다. `quests`는 `useMemo`로 날짜 시드 기반 생성 (DB 저장 없음). 메모 목록(`reading_notes`)은 `refreshNotes`로 별도 관리. `forgottenBooks` state에 7일 이상 미열람 중인 reading 상태 책을 저장하고 리마인드 배너를 표시한다 (하루 1회, `localStorage` 키 `'bq-reminder-date'`로 중복 방지).
-- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5.
+- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5. `BYPASS_PATHS`(`/api/mcp`, `/.well-known/`)는 세션 처리·리다이렉트 없이 그대로 통과시킨다 — Claude 커넥터는 쿠키 없이 Bearer 토큰으로 호출하므로 `/login` 리다이렉트가 끼면 안 된다.
 
 ### 인증 흐름
 
@@ -56,10 +56,10 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   → / 리다이렉트
 
 매 요청 → middleware.ts가 Supabase 세션 쿠키 갱신
-  → 미인증 시 /login 리다이렉트 (공개 경로: /login, /auth/callback)
+  → 미인증 시 /login 리다이렉트 (공개 경로: /login, /auth/callback / 미들웨어 우회: /api/mcp, /.well-known/)
 ```
 
-새 OAuth 제공자 추가 시 Supabase 대시보드 → Authentication → URL Configuration에 리다이렉트 URL 등록 필수.
+새 OAuth 제공자 추가 시 Supabase 대시보드 → Authentication → URL Configuration에 리다이렉트 URL 등록 필수. 현재 Redirect URLs: `https://bookquest-50n.pages.dev/auth/callback`, `http://localhost:3000/auth/callback`(로컬 로그인용, 2026-12-14 추가). 목록에 없는 주소로 로그인하면 Supabase가 Site URL(배포 사이트)로 돌려보낸다.
 
 ### Supabase 클라이언트 두 가지
 
@@ -78,6 +78,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 | `reading_logs` | 페이지 기록. `genre` 컬럼 포함 — 책 삭제 후에도 스탯 보존 목적. `book_id`는 `ON DELETE SET NULL` |
 | `reading_notes` | 메모. `source` = `'book'`(책 정보에서 쓴 메모, `book_id` 필수) / `'external'`(책과 무관한 외부 메모, `book_id` NULL) — CHECK 제약으로 강제. `source_app`(외부 메모 출처: `manual`/`claude`/`pickle`…), `page INT NULL`, `is_public BOOL`. `book_id`는 `ON DELETE CASCADE` |
 | `note_links` | 메모 간 링크(방향 없음). 항상 `note_a < note_b`로 저장(`src/lib/notes.ts`의 `orderPair`) + UNIQUE. 양쪽 메모 삭제 시 CASCADE. RLS: 본인 링크만, 양쪽 메모 모두 본인 소유일 때만 생성 |
+| `connector_tokens` | Claude 커넥터 연결 토큰. 원문은 만들 때 한 번만 화면에 보여주고 DB에는 `token_hash`(SHA-256 hex) + `token_hint`(끝 4자리)만 저장. RLS: 본인 토큰 조회/생성/삭제만 (수정 정책 없음 — `last_used_at`은 함수가 갱신) |
 | `user_equipment` | 장비 6부위 (유저당 1행) |
 | `user_titles` | 해금된 칭호 목록 |
 | `community_book_info` | ISBN 기준 공유 페이지 정보. `page_entries JSONB`에 `[{pages, count}]` 배열 저장. RLS: 누구나 읽기, 인증 사용자만 쓰기 |
@@ -89,6 +90,9 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 4. `supabase-migration-memos.sql` — reading_notes 테이블
 5. `supabase-migration-target-date.sql` — books.target_date 컬럼
 6. `supabase-migration-memo-links.sql` — reading_notes.source/source_app, book_id NULL 허용, note_links 테이블. **코드 배포 전에 먼저 실행**해야 한다 (안 하면 퀘스트 메모 집계·노트 탭이 동작하지 않음)
+7. `supabase-migration-claude-connector.sql` — connector_tokens 테이블 + `connector_user_id`(내부 전용, anon/authenticated 실행 권한 회수) + `mcp_*` SECURITY DEFINER 함수 5개(anon 실행 가능, 토큰 필수). 6번 다음에 실행.
+
+6·7번은 2026-12-14에 운영 DB에 적용 완료 (기존 메모 49개 모두 `source='book'`으로 백필 확인). 둘 다 여러 번 실행해도 안전하다.
 
 ### 게임 로직 (`src/lib/game/`)
 
@@ -134,6 +138,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 - **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함. 저장 시 `source`를 지정하지 않으므로 DB 기본값 `'book'`이 들어간다. 각 메모의 "🔗 연결"로 다른 메모(다른 책 메모·외부 메모)와 링크.
 - **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모" 두 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
 - **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·출처 라벨), `src/components/notes/`(`useNoteGraph` 훅, `LinkPickerModal`, `LinkedNotes`). NotesTab과 MemoModal이 함께 쓴다.
+- **`ClaudeConnectModal.tsx`** (`src/components/notes/`) — 노트 탭 "🤖 Claude 연결" 버튼. `bq_` + 32바이트 랜덤(base64url) 토큰을 브라우저에서 만들고 `crypto.subtle`로 SHA-256 해시해 `connector_tokens`에 insert. 원문은 이 화면에서 한 번만 보여준다. 커넥터 URL(`{origin}/api/mcp`)·헤더(`Authorization: Bearer bq_…`) 안내와 토큰 목록/삭제("연결 끊기")를 포함.
 - **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음.
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.
 - **`ShopTab.tsx`** — 장비 구매. 슬롯 탭 전환 시 `previewTier` state가 리셋되며, 등급 행 클릭 시 미리보기 캐릭터에 즉시 반영. 구매 버튼만 `e.stopPropagation()`으로 미리보기 클릭과 분리.
@@ -194,6 +199,12 @@ const today = toLocalDateStr(); // 로컬 시간대 기준 YYYY-MM-DD
 Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .dark *))` 선언이 있어야 `dark:` 유틸리티가 동작한다. `ThemeScript`가 `<head>`에 인라인 스크립트로 삽입되어 FOUC를 방지한다. 테마는 `localStorage` 키 `'bq-theme'`에 저장.
 
 ### API Routes (`src/app/api/`)
+
+- **`/api/mcp`** — Claude 커스텀 커넥터용 원격 MCP 서버 (Streamable HTTP, stateless, JSON-RPC 2.0, tools만). POST만 받고 GET/DELETE는 405. `Authorization: Bearer bq_…` 헤더 필수 — 없거나 틀리면 401 (`WWW-Authenticate: Bearer realm="bookquest"`, `resource_metadata` 없음 → Claude가 OAuth를 시작하지 않음). 본문 100KB 초과는 413.
+  - 프로토콜 처리는 `src/lib/mcp/server.ts`의 `handleMcpBody` (DB 무관, `McpBackend` 인터페이스로 주입). route는 anon 키 `@supabase/supabase-js` 클라이언트로 `mcp_*` RPC만 호출한다 — service role 키 불필요. RPC 오류 SQLSTATE `28000` → 401, `22023` → 도구 결과 `isError`.
+  - 도구 4개: `add_memo`(외부 메모, `source_app='claude'`), `search_memos`(내용·책 제목 검색, 최대 50), `list_books`, `link_memos`.
+  - 공식 MCP SDK는 쓰지 않는다 — express/hono/ajv를 끌고 오고 ajv의 `new Function`은 Workers에서 막힌다.
+  - Claude는 Anthropic 클라우드에서 접속하므로 공개 HTTPS 주소(배포 URL)가 있어야 연결된다. localhost로는 Claude 연결 불가 — 로컬 검증은 curl로 한다.
 
 - **`/api/books/search`** — 카카오 책 검색 API 프록시. `KAKAO_REST_API_KEY`를 서버에서만 사용. `?q=검색어&size=10` 쿼리 파라미터.
 - **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 알라딘 공식 쪽수를 병렬 조회해 `{ data, aladin_pages }` 반환 (알라딘 조회는 `src/lib/aladin.ts`의 `fetchAladinPageCount`, ItemLookUp `subInfo.itemPage`, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
