@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { buildLinkMap, fetchNoteGraph, linkNotes, unlinkNotes, type NoteGraph } from "@/lib/notes";
+import { buildRefIndex } from "@/lib/wikilinks";
 import type { ReadingNote } from "@/types/database";
 
 const EMPTY: NoteGraph = { notes: [], links: [] };
@@ -52,5 +53,8 @@ export function useNoteGraph(userId: string) {
     [graph.notes]
   );
 
-  return { notes: graph.notes, links: graph.links, linkMap, noteById, loading, reload, toggleLink };
+  // [[링크]]의 id 앞 8자 → 메모
+  const refIndex = useMemo(() => buildRefIndex(graph.notes), [graph.notes]);
+
+  return { notes: graph.notes, links: graph.links, linkMap, noteById, refIndex, loading, reload, toggleLink };
 }

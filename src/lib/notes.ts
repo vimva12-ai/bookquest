@@ -2,6 +2,7 @@
 // supabase 클라이언트는 호출하는 쪽("use client" 컴포넌트의 핸들러/useEffect)에서 넘겨받는다 (Critical Rules #2)
 import type { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { NoteLink, ReadingNote } from "@/types/database";
+import { noteRef, wikiRefs } from "@/lib/wikilinks";
 
 type SupabaseBrowser = ReturnType<typeof getSupabaseBrowserClient>;
 
@@ -40,6 +41,34 @@ export async function linkNotes(supabase: SupabaseBrowser, userId: string, x: st
 export async function unlinkNotes(supabase: SupabaseBrowser, x: string, y: string) {
   const [note_a, note_b] = orderPair(x, y);
   return supabase.from("note_links").delete().eq("note_a", note_a).eq("note_b", note_b);
+}
+
+/**
+ * 저장한 메모 본문의 [[링크]]가 가리키는 메모와 연결을 만든다 (이미 연결된 것은 건너뜀, 해제는 하지 않음)
+ * @returns 연결하지 못한 개수
+ */
+export async function linkWikiTargets(
+  supabase: SupabaseBrowser,
+  userId: string,
+  noteId: string,
+  content: string,
+  refIndex: Map<string, ReadingNote>,
+  linkMap: Map<string, Set<string>>
+): Promise<number> {
+  const existing = linkMap.get(noteId);
+  const targets = new Set<string>();
+  for (const ref of wikiRefs(content)) {
+    const target = refIndex.get(ref);
+    if (target && target.id !== noteId && !existing?.has(target.id)) targets.add(target.id);
+  }
+  const results = await Promise.all([...targets].map((t) => linkNotes(supabase, userId, noteId, t)));
+  return results.filter((r) => r.error).length;
+}
+
+/** 본문에서 이 메모를 [[ ]]로 가리키는 다른 메모들 */
+export function notesMentioning(noteId: string, notes: ReadingNote[]): ReadingNote[] {
+  const ref = noteRef(noteId);
+  return notes.filter((n) => n.id !== noteId && wikiRefs(n.content).has(ref));
 }
 
 // 메모 id → 연결된 메모 id 집합

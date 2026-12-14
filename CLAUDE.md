@@ -142,7 +142,13 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - 배치는 `d3-force`를 **그리기 전에 300틱 돌린 정적 배치**다(애니메이션 없음, 같은 데이터면 같은 모양). 점 끌어 옮기기는 없다.
   - 글자는 확대 배율·화면 폭과 상관없이 화면 px로 고정(`unitsPerPx`를 ResizeObserver로 측정)하고, 배경색 테두리(`paint-order: stroke`)로 점 위에서도 읽히게 한다. 화면 맞춤 경계에 책 이름 폭(`LABEL_UNITS_PER_CHAR`)을 넣어 가장자리 이름이 잘리지 않게 한다.
   - 휠 리스너는 passive가 아니어야 해서 `addEventListener`로 직접 등록한다. 빈 상태에서는 svg가 사라지므로 `hasNodes`에 의존해 다시 등록한다.
-- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·출처 라벨), `src/components/notes/`(`useNoteGraph` 훅 — `notes`/`links`/`linkMap`/`noteById`, `LinkPickerModal`, `LinkedNotes`). NotesTab과 MemoModal이 함께 쓴다.
+- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·`linkWikiTargets`·`notesMentioning`·출처 라벨), `src/lib/wikilinks.ts`([[링크]] 파싱), `src/components/notes/`(`useNoteGraph` 훅 — `notes`/`links`/`linkMap`/`noteById`/`refIndex`, `LinkPickerModal`, `LinkedNotes`, `WikiTextarea`, `NoteText`, `NoteDetailModal`). NotesTab과 MemoModal이 함께 쓴다.
+- **[[링크]]** (옵시디언식) — 메모 입력창(`WikiTextarea`)에서 `[[`를 치거나 "[[ ]] 메모 링크" 버튼을 누르면 메모 검색 목록이 뜨고, 고르면 본문에 `[[대상 본문 앞 18자…|대상 id 앞 8자]]`가 들어간다. 메모에 제목이 없어서 표시 글자를 앞에 둔다(편집창에서 읽히게).
+  - **연결의 기준은 `note_links`**. 저장(추가·수정) 때 `linkWikiTargets`가 본문의 [[ ]] 대상과 연결을 **추가만** 한다. 본문에서 지워도 연결은 남고, 해제는 🔗 연결 화면에서 한다. 대상 메모를 고쳐도 표시 글자는 그대로지만 id로 찾으므로 링크는 동작한다. 대상이 지워지면 취소선.
+  - 화면 표시는 `NoteText`(누르면 그 메모 상세), 미리보기·검색·공유 문구는 `plainNoteText`로 `|id`를 뺀다. MCP(`search_memos`)는 본문 원문 그대로 돌려준다.
+  - 커서 이동은 `useLayoutEffect`로 새 값이 그려진 직후에 한다 — `requestAnimationFrame`은 백그라운드 탭에서 멈추고, 그리기 전에 옮기면 커서가 튄다. 한글 조합 중 Enter(`isComposing`)는 항목 선택으로 쓰지 않는다.
+  - Tailwind v4에서 `block`과 `line-clamp-*`를 같이 쓰면 `block`이 이겨 말줄임이 안 된다 — `line-clamp`만 쓸 것.
+- **메모 상세** (`NoteDetailModal`, z-[55]: MemoModal 위·LinkPickerModal 아래) — 메모 본문/[[링크]]/연결 목록을 누르면 열린다. 본문 + 주변 지도(가운데=이 메모, 안쪽 원=연결된 메모, 바깥 원=그 메모들의 연결) + "연결된 메모"(= `note_links` 연결 ∪ 본문에서 서로 [[ ]]로 가리키는 메모, "↗ 언급함/↩ 언급됨/· 연결 전" 표시). 안에서 이동한 기록을 쌓아 "← 뒤로". 노트 탭 목록·연결 지도("열기")·책 메모 창(MemoModal)에서 연다.
 - **`ClaudeConnectModal.tsx`** (`src/components/notes/`) — 노트 탭 "🤖 Claude 연결" 버튼. `bq_` + 32바이트 랜덤(base64url) 토큰을 브라우저에서 만들고 `crypto.subtle`로 SHA-256 해시해 `connector_tokens`에 insert. 원문은 이 화면에서 한 번만 보여준다. 커넥터 URL(`{origin}/api/mcp`)·헤더(`Authorization: Bearer bq_…`) 안내와 토큰 목록/삭제("연결 끊기")를 포함.
 - **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음.
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.

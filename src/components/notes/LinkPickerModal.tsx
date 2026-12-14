@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react";
 import type { ReadingNote } from "@/types/database";
 import { noteOriginLabel } from "@/lib/notes";
+import { plainNoteText } from "@/lib/wikilinks";
 
 type Filter = "all" | "book" | "external";
 
@@ -35,7 +36,7 @@ export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, o
       .filter((n) => filter === "all" || (n.source === "external" ? "external" : "book") === filter)
       .filter((n) => {
         if (!q) return true;
-        const haystack = `${n.content} ${noteOriginLabel(n, bookTitleById)}`.toLowerCase();
+        const haystack = `${plainNoteText(n.content)} ${noteOriginLabel(n, bookTitleById)}`.toLowerCase();
         return haystack.includes(q);
       })
       // 이미 연결된 메모를 위로 (notes는 최신순으로 들어옴)
@@ -66,7 +67,7 @@ export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, o
           <div className="min-w-0">
             <h2 className="font-bold text-gray-800 dark:text-gray-100 text-sm">🔗 메모 연결</h2>
             <p className="text-xs text-gray-400 dark:text-gray-500 line-clamp-2 break-words">
-              {sourceNote.content}
+              {plainNoteText(sourceNote.content)}
             </p>
           </div>
           <button
@@ -135,7 +136,7 @@ export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, o
                       </span>
                     </div>
                     <p className="text-xs text-gray-700 dark:text-gray-300 mt-1 line-clamp-2 break-words">
-                      {n.content}
+                      {plainNoteText(n.content)}
                     </p>
                   </button>
                 );

@@ -8,6 +8,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildNoteGraphLayout, nodeRadius, type GraphLayout, type GraphNode } from "@/lib/note-graph-layout";
 import { formatNoteDate, noteOriginLabel } from "@/lib/notes";
+import { plainNoteText } from "@/lib/wikilinks";
+import { NoteText } from "@/components/notes/NoteText";
 import type { NoteLink, ReadingNote } from "@/types/database";
 
 interface Props {
@@ -16,7 +18,9 @@ interface Props {
   linkMap: Map<string, Set<string>>;
   noteById: Map<string, ReadingNote>;
   bookTitleById: Map<string, string>;
+  refIndex: Map<string, ReadingNote>;
   onLink: (noteId: string) => void;
+  onOpen: (noteId: string) => void; // 메모 상세 열기
 }
 
 interface View {
@@ -59,7 +63,7 @@ function zoomAround(v: View, px: number, py: number, f: number): View {
   return { k, x: px - (px - v.x) * real, y: py - (py - v.y) * real };
 }
 
-export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, onLink }: Props) {
+export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, refIndex, onLink, onOpen }: Props) {
   const [onlyLinked, setOnlyLinked] = useState(false);
   const [view, setView] = useState<View>(IDENTITY);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -330,18 +334,26 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
                 {selectedNote.source === "external" ? "📥" : "📖"} {noteOriginLabel(selectedNote, bookTitleById)}
               </p>
               <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-words line-clamp-5">
-                {selectedNote.content}
+                <NoteText content={selectedNote.content} refIndex={refIndex} onOpen={onOpen} />
               </p>
               <div className="flex items-center justify-between mt-2">
                 <span className="text-[10px] text-gray-400 dark:text-gray-500">
                   {formatNoteDate(selectedNote.created_at)} · 연결 {linkMap.get(selectedNote.id)?.size ?? 0}개
                 </span>
-                <button
-                  onClick={() => onLink(selectedNote.id)}
-                  className="text-[10px] px-2 py-0.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
-                >
-                  🔗 연결
-                </button>
+                <div className="flex gap-1">
+                  <button
+                    onClick={() => onLink(selectedNote.id)}
+                    className="text-[10px] px-2 py-0.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
+                  >
+                    🔗 연결
+                  </button>
+                  <button
+                    onClick={() => onOpen(selectedNote.id)}
+                    className="text-[10px] px-2 py-0.5 rounded-lg bg-[#3D5A3E] text-white dark:bg-[#6BA368] dark:text-[#1A1F1A]"
+                  >
+                    열기
+                  </button>
+                </div>
               </div>
             </>
           ) : (
@@ -373,7 +385,7 @@ function dotLabel(
   if (n.kind === "book") return truncate((n.bookId && bookTitleById.get(n.bookId)) || "책", BOOK_LABEL_CHARS);
   if (pxPerUnit < LABEL_PX_PER_UNIT || !n.noteId) return null;
   const note = noteById.get(n.noteId);
-  return note ? truncate(note.content, 14) : null;
+  return note ? truncate(plainNoteText(note.content), 14) : null;
 }
 
 function GraphDot({
