@@ -309,7 +309,8 @@ function computeSingleProgress(quest: Quest, ctx: QuestContext): number {
     case "login":
       return 1;
     case "genre_read":
-      return ctx.todayGenres.size > 0 ? 1 : 0;
+      // "자기계발 책 읽기" — 자기계발 = insight 장르 (GENRE_INFO). 다른 장르만 읽은 날은 미완료
+      return ctx.todayGenres.has("insight") ? 1 : 0;
 
     // ── 주간 ──
     case "weekly_pages":
