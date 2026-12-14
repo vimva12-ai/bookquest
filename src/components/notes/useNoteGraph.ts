@@ -52,5 +52,5 @@ export function useNoteGraph(userId: string) {
     [graph.notes]
   );
 
-  return { notes: graph.notes, linkMap, noteById, loading, reload, toggleLink };
+  return { notes: graph.notes, links: graph.links, linkMap, noteById, loading, reload, toggleLink };
 }

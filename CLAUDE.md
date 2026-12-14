@@ -137,8 +137,12 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 국립중앙도서관 페이지 수(`official_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다. 국립중앙도서관 값을 보여주는 힌트에는 이용약관상 "출처: 국립중앙도서관 OpenAPI" 표시가 필수다.
   - **서재 정렬**: 완독 책 맨 아래 → 목표일 있는 책 우선 → 최근 읽은 책 우선.
 - **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함. 저장 시 `source`를 지정하지 않으므로 DB 기본값 `'book'`이 들어간다. 각 메모의 "🔗 연결"로 다른 메모(다른 책 메모·외부 메모)와 링크.
-- **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모" 두 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
-- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·출처 라벨), `src/components/notes/`(`useNoteGraph` 훅, `LinkPickerModal`, `LinkedNotes`). NotesTab과 MemoModal이 함께 쓴다.
+- **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모 / 🕸️ 연결 지도" 세 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
+- **연결 지도** (`src/components/notes/NoteGraphView.tsx`, 배치는 `src/lib/note-graph-layout.ts`) — 책(회색 큰 점) 주위에 그 책 메모(초록)가 점선으로 모이고, 외부 메모는 주황, 직접 연결(`note_links`)은 진한 실선. 연결이 0개여도 구조가 보이도록 책 묶음을 넣었다. "연결된 메모만" 필터, 점 탭 → 아래 카드 + "🔗 연결"(LinkPickerModal). 끌기=이동, 두 손가락/휠=확대, ＋/－/⤢ 버튼.
+  - 배치는 `d3-force`를 **그리기 전에 300틱 돌린 정적 배치**다(애니메이션 없음, 같은 데이터면 같은 모양). 점 끌어 옮기기는 없다.
+  - 글자는 확대 배율·화면 폭과 상관없이 화면 px로 고정(`unitsPerPx`를 ResizeObserver로 측정)하고, 배경색 테두리(`paint-order: stroke`)로 점 위에서도 읽히게 한다. 화면 맞춤 경계에 책 이름 폭(`LABEL_UNITS_PER_CHAR`)을 넣어 가장자리 이름이 잘리지 않게 한다.
+  - 휠 리스너는 passive가 아니어야 해서 `addEventListener`로 직접 등록한다. 빈 상태에서는 svg가 사라지므로 `hasNodes`에 의존해 다시 등록한다.
+- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·출처 라벨), `src/components/notes/`(`useNoteGraph` 훅 — `notes`/`links`/`linkMap`/`noteById`, `LinkPickerModal`, `LinkedNotes`). NotesTab과 MemoModal이 함께 쓴다.
 - **`ClaudeConnectModal.tsx`** (`src/components/notes/`) — 노트 탭 "🤖 Claude 연결" 버튼. `bq_` + 32바이트 랜덤(base64url) 토큰을 브라우저에서 만들고 `crypto.subtle`로 SHA-256 해시해 `connector_tokens`에 insert. 원문은 이 화면에서 한 번만 보여준다. 커넥터 URL(`{origin}/api/mcp`)·헤더(`Authorization: Bearer bq_…`) 안내와 토큰 목록/삭제("연결 끊기")를 포함.
 - **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음.
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.

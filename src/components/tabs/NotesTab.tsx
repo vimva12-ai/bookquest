@@ -1,6 +1,7 @@
 // 이 파일이 하는 일: 노트 탭 — 책 메모 / 외부 메모를 나눠 보여주고, 메모끼리 연결(링크)한다
 // - 책 메모: 서재의 📝 메모(MemoModal)에서 작성. 여기서는 보기 + 연결만
 // - 외부 메모: 책과 무관한 메모. 여기서 직접 추가/수정/삭제하거나, Claude 커넥터(/api/mcp)로 들어온다
+// - 연결 지도: 책·메모·연결을 그래프로 (NoteGraphView)
 // 외부 메모는 퀘스트·EXP에 반영하지 않는다 (AppShell.refreshNotes가 책 메모만 집계)
 "use client";
 
@@ -11,6 +12,7 @@ import { useNoteGraph } from "@/components/notes/useNoteGraph";
 import { LinkPickerModal } from "@/components/notes/LinkPickerModal";
 import { LinkedNotes } from "@/components/notes/LinkedNotes";
 import { ClaudeConnectModal } from "@/components/notes/ClaudeConnectModal";
+import { NoteGraphView } from "@/components/notes/NoteGraphView";
 import type { Book, NoteSource } from "@/types/database";
 
 interface Props {
@@ -19,10 +21,10 @@ interface Props {
 }
 
 export function NotesTab({ userId, books }: Props) {
-  const { notes, linkMap, noteById, loading, reload, toggleLink } = useNoteGraph(userId);
+  const { notes, links, linkMap, noteById, loading, reload, toggleLink } = useNoteGraph(userId);
   const bookTitleById = useMemo(() => new Map(books.map((b) => [b.id, b.title])), [books]);
 
-  const [section, setSection] = useState<NoteSource>("book");
+  const [section, setSection] = useState<NoteSource | "graph">("book");
   const [pickerNoteId, setPickerNoteId] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const [showConnect, setShowConnect] = useState(false);
@@ -115,10 +117,11 @@ export function NotesTab({ userId, books }: Props) {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 gap-1 p-1 bg-gray-100 dark:bg-[#1A1F1A] rounded-xl">
+      <div className="grid grid-cols-3 gap-1 p-1 bg-gray-100 dark:bg-[#1A1F1A] rounded-xl">
         {([
           { id: "book", label: "📖 책 메모", count: bookNotes.length },
           { id: "external", label: "📥 외부 메모", count: externalNotes.length },
+          { id: "graph", label: "🕸️ 연결 지도", count: null },
         ] as const).map((s) => (
           <button
             key={s.id}
@@ -129,7 +132,7 @@ export function NotesTab({ userId, books }: Props) {
                 : "text-gray-400 dark:text-gray-500"
             }`}
           >
-            {s.label} <span className="opacity-70">{s.count}</span>
+            {s.label} {s.count !== null && <span className="opacity-70">{s.count}</span>}
           </button>
         ))}
       </div>
@@ -157,9 +160,18 @@ export function NotesTab({ userId, books }: Props) {
         </div>
       )}
 
-      {/* 메모 목록 */}
+      {/* 메모 목록 / 연결 지도 */}
       {loading ? (
         <p className="text-xs text-gray-400 text-center py-8">불러오는 중...</p>
+      ) : section === "graph" ? (
+        <NoteGraphView
+          notes={notes}
+          links={links}
+          linkMap={linkMap}
+          noteById={noteById}
+          bookTitleById={bookTitleById}
+          onLink={setPickerNoteId}
+        />
       ) : visible.length === 0 ? (
         <p className="text-xs text-gray-400 text-center py-8 leading-relaxed whitespace-pre-line">
           {section === "book"
