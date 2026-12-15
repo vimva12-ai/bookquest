@@ -4,7 +4,22 @@
     {
       "name": "Next.js Dev (Turbopack)",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["node_modules/next/dist/bin/next", "dev", "--turbopack"],
+      "runtimeArgs": [
+        "node_modules/next/dist/bin/next",
+        "dev",
+        "--turbopack"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "Cloudflare Workers Preview",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "opennextjs-cloudflare",
+        "preview",
+        "--port",
+        "3000"
+      ],
       "port": 3000
     }
   ]

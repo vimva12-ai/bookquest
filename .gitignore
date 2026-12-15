@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Cloudflare (OpenNext 빌드 결과, wrangler 로컬 상태, 로컬 전용 비밀값)
+/.open-next
+/.wrangler
+.dev.vars*
