@@ -59,7 +59,7 @@ export function generateQuests(books: Book[], userStats: UserReadingStats): Ques
 
   // ── 일일 퀘스트 풀 ────────────────────────────────────
   const dailyPool = [
-    (r: () => number) => ({
+    () => ({
       title: `오늘 ${Math.round(userStats.avgDailyPages * 1.1)}페이지 읽기`,
       reward: 20, total: Math.round(userStats.avgDailyPages * 1.1), type: "pages_today", icon: "📖",
     }),

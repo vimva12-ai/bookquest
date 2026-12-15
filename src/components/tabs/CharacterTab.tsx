@@ -6,7 +6,7 @@ import { PixelCharacter, type CharacterGender } from "@/components/character/Pix
 import { EquipmentIcon } from "@/components/character/EquipmentIcon";
 import { GENRE_INFO, EQUIPMENT_SLOTS, TIER_COLOR, EQUIPMENT_TIERS } from "@/lib/game/stats";
 import { getExpToNextLevel, getExpProgress } from "@/lib/game/exp";
-import { ALL_TITLES, type TitleCheckContext } from "@/lib/game/titles";
+import { ALL_TITLES } from "@/lib/game/titles";
 import type { CharacterData, EquipmentTier } from "@/types/database";
 
 // ─── 스탯 바 ────────────────────────────────────────────
@@ -119,11 +119,10 @@ function EyeOffIcon() {
 // ─── 캐릭터 탭 메인 ─────────────────────────────────────
 interface Props {
   data: CharacterData;
-  titleCtx: TitleCheckContext;
   onTitleChange: (titleId: string) => void;
 }
 
-export function CharacterTab({ data, titleCtx, onTitleChange }: Props) {
+export function CharacterTab({ data, onTitleChange }: Props) {
   const { profile, stats, equipment, titles } = data;
   const { level, exp, gold, selected_title_id } = profile;
   const [showTitleModal, setShowTitleModal] = useState(false);

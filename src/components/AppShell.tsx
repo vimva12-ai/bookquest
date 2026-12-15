@@ -35,17 +35,6 @@ import type {
   UserEquipment,
 } from "@/types/database";
 
-// Phase 3에서 구현할 탭 플레이스홀더
-function PlaceholderTab({ icon, title }: { icon: string; title: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center min-h-[40vh] text-gray-400 dark:text-gray-600 gap-2">
-      <span className="text-5xl">{icon}</span>
-      <p className="text-sm font-medium">{title}</p>
-      <p className="text-xs">Phase 3에서 구현 예정</p>
-    </div>
-  );
-}
-
 interface Props {
   initialCharacter: CharacterData;
   initialBooks: Book[];
@@ -277,19 +266,6 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId }
     };
   }, [books, character]);
 
-  // 칭호 체크 컨텍스트
-  const titleCtx = useMemo(
-    () =>
-      buildTitleContext(
-        character.profile,
-        character.stats,
-        books.filter((b) => b.status === "complete").length,
-        new Set(books.map((b) => b.genre)).size,
-        0
-      ),
-    [character, books]
-  );
-
   // 퀘스트 생성 (시드 기반, 날짜 고정) + 진행도 계산
   const quests = useMemo(
     () => applyQuestProgress(
@@ -372,7 +348,6 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId }
           {activeTab === "character" && (
             <CharacterTab
               data={character}
-              titleCtx={titleCtx}
               onTitleChange={handleTitleChange}
             />
           )}

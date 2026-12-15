@@ -101,25 +101,6 @@ export interface UserTitle {
   unlocked_at: string;
 }
 
-export interface UserAchievement {
-  id: string;
-  user_id: string;
-  achievement_id: string;
-  achieved_at: string;
-}
-
-export interface UserQuest {
-  id: string;
-  user_id: string;
-  quest_type: "daily" | "weekly" | "monthly";
-  quest_id: string;
-  progress: number;
-  total: number;
-  completed: boolean;
-  period_start: string;
-  created_at: string;
-}
-
 // 메모 출처: 'book' = 책 정보(MemoModal)에서 작성, 'external' = 외부 앱·노트 탭에서 추가
 export type NoteSource = "book" | "external";
 

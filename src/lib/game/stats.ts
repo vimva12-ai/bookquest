@@ -78,9 +78,3 @@ export const EQUIPMENT_SLOTS: Array<{ id: EquipmentSlot; label: string; icon: st
   { id: "boots",  label: "신발",  icon: "👢" },
 ];
 
-// 다음 구매 가능 등급 — 순차 구매만 허용
-export function getNextTier(current: EquipmentTier | null): EquipmentTier {
-  if (!current) return "iron";
-  const idx = EQUIPMENT_TIERS.findIndex((t) => t.id === current);
-  return EQUIPMENT_TIERS[Math.min(idx + 1, EQUIPMENT_TIERS.length - 1)].id;
-}
