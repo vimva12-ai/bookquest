@@ -1,9 +1,11 @@
 // 이 파일이 하는 일: Claude 커넥터 연결 안내 + 연결 토큰 발급/삭제 모달 (노트 탭)
-// 원문 토큰은 발급 직후 한 번만 보여주고, DB(connector_tokens)에는 SHA-256 해시만 저장한다
+// 원문 토큰은 발급 직후 한 번만 보여주고, DB(connector_tokens)에는 SHA-256 해시만 저장한다 (src/lib/connector-tokens.ts)
+// 토큰 목록에는 안드로이드 위젯 토큰("Android 위젯")도 함께 보인다
 "use client";
 
 import { useEffect, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { createConnectorToken } from "@/lib/connector-tokens";
 import { formatNoteDate } from "@/lib/notes";
 
 interface ConnectorToken {
@@ -17,17 +19,6 @@ interface ConnectorToken {
 interface Props {
   userId: string;
   onClose: () => void;
-}
-
-function base64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 async function fetchTokens(userId: string): Promise<ConnectorToken[]> {
@@ -67,12 +58,9 @@ export function ClaudeConnectModal({ userId, onClose }: Props) {
 
   async function handleCreate() {
     setCreating(true);
-    const raw = `bq_${base64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
-    const { error } = await getSupabaseBrowserClient()
-      .from("connector_tokens")
-      .insert({ user_id: userId, token_hash: await sha256Hex(raw), token_hint: raw.slice(-4), label: "Claude" });
+    const raw = await createConnectorToken(userId, "Claude");
     setCreating(false);
-    if (error) {
+    if (!raw) {
       setMessage("토큰을 만들지 못했어요");
       return;
     }

@@ -2,9 +2,14 @@
 import { redirect } from "next/navigation";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/AppShell";
+import { WIDGET_CONNECT_PARAM } from "@/lib/android-app";
 import type { Book, CharacterData, ReadingLog } from "@/types/database";
 
-export default async function HomePage() {
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const supabase = await getSupabaseServerClient();
 
   // 로그인 확인
@@ -104,6 +109,7 @@ export default async function HomePage() {
       initialBooks={(books as Book[]) || []}
       initialLogs={(readingLogs as ReadingLog[]) || []}
       userId={user.id}
+      openWidgetConnect={(await searchParams)[WIDGET_CONNECT_PARAM] !== undefined}
     />
   );
 }

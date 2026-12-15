@@ -66,8 +66,9 @@ export async function middleware(request: NextRequest) {
 }
 
 // 미들웨어 적용 범위 — API 내부 라우트와 정적 파일은 제외
+// manifest.webmanifest: 브라우저가 쿠키 없이 받아 가므로 /login으로 리다이렉트되면 설치·앱 아이콘이 깨진다
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

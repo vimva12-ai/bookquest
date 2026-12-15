@@ -1,0 +1,24 @@
+// 이 파일이 하는 일: 웹 앱 매니페스트(/manifest.webmanifest) — 홈 화면 설치·안드로이드 앱(TWA) 아이콘과 이름
+// 아이콘은 scripts/build-app-icons.py로 만든다.
+import type { MetadataRoute } from "next";
+
+export default function manifest(): MetadataRoute.Manifest {
+  return {
+    name: "Book Quest — RPG 독서 기록",
+    short_name: "Book Quest",
+    description: "책을 읽을수록 캐릭터가 성장하는 중세 판타지 독서 기록 앱",
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    orientation: "portrait",
+    lang: "ko",
+    background_color: "#F5F2ED",
+    theme_color: "#3D5A3E",
+    icons: [
+      { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icons/maskable-192.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
+      { src: "/icons/maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+    ],
+  };
+}

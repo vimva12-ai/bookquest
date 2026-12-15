@@ -11,6 +11,7 @@ import { AchievementsTab } from "@/components/tabs/AchievementsTab";
 import { QuestPanel } from "@/components/tabs/QuestPanel";
 import { StatsTab } from "@/components/tabs/StatsTab";
 import { NotesTab } from "@/components/tabs/NotesTab";
+import { WidgetConnectModal } from "@/components/WidgetConnectModal";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { getLevelFromExp } from "@/lib/game/exp";
 import { toLocalDateStr } from "@/lib/date";
@@ -40,9 +41,11 @@ interface Props {
   initialBooks: Book[];
   initialLogs: ReadingLog[];
   userId: string;
+  /** 안드로이드 위젯이 /?widget-connect=1 로 앱을 열었을 때 true */
+  openWidgetConnect?: boolean;
 }
 
-export function AppShell({ initialCharacter, initialBooks, initialLogs, userId }: Props) {
+export function AppShell({ initialCharacter, initialBooks, initialLogs, userId, openWidgetConnect = false }: Props) {
   const supabase = getSupabaseBrowserClient();
   const [activeTab, setActiveTab] = useState<TabId>("library");
   const [character, setCharacter] = useState(initialCharacter);
@@ -50,6 +53,7 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId }
   const [logs, setLogs] = useState(initialLogs);
   const [notes, setNotes] = useState<ReadingNote[]>([]);
   const [forgottenBooks, setForgottenBooks] = useState<Book[]>([]);
+  const [widgetConnectOpen, setWidgetConnectOpen] = useState(openWidgetConnect);
 
   // 7일 이상 읽지 않은 책 체크 (하루 1회)
   useEffect(() => {
@@ -373,6 +377,17 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId }
       </main>
 
       <BottomNav activeTab={activeTab} onChange={setActiveTab} />
+
+      {widgetConnectOpen && (
+        <WidgetConnectModal
+          userId={userId}
+          onClose={() => {
+            setWidgetConnectOpen(false);
+            // 새로고침해도 다시 뜨지 않게 주소에서 ?widget-connect 를 뗀다
+            window.history.replaceState(null, "", window.location.pathname);
+          }}
+        />
+      )}
     </div>
   );
 }

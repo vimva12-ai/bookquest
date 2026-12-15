@@ -6,6 +6,9 @@ import { ThemeScript } from "@/components/ui/ThemeScript";
 export const metadata: Metadata = {
   title: "Book Quest — RPG 독서 기록",
   description: "책을 읽을수록 캐릭터가 성장하는 중세 판타지 독서 기록 앱",
+  applicationName: "Book Quest",
+  // 아이콘은 src/app/favicon.ico·apple-icon.png·manifest.ts (scripts/build-app-icons.py로 생성)
+  appleWebApp: { title: "Book Quest" },
 };
 
 // 모바일 앱처럼 뷰포트 설정
