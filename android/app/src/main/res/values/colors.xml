@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 앱 팔레트 (웹 globals.css와 같은 값) -->
+    <color name="forest">#3D5A3E</color>
+    <color name="ivory">#F5F2ED</color>
+    <!-- 상태 표시줄: 웹 헤더 색(라이트 흰색 / 다크 #242B24)에 맞춤 -->
+    <color name="status_bar">#FFFFFF</color>
+    <color name="status_bar_dark">#242B24</color>
+    <color name="splash_bg">#F5F2ED</color>
+</resources>

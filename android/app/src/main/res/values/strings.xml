@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Book Quest</string>
+    <!-- 웹 src/lib/android-app.ts 와 같은 사이트. 바꾸면 AndroidManifest의 host, app/build.gradle의 SITE_URL도 같이 -->
+    <string name="launch_url">https://bookquest.vimva12.workers.dev/</string>
+    <string name="provider_authority">com.bookquest.app.fileprovider</string>
+    <!-- 이 앱이 사이트를 주소창 없이 띄워도 된다는 선언. 사이트 쪽은 /.well-known/assetlinks.json -->
+    <string name="asset_statements" translatable="false">
+        [{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://bookquest.vimva12.workers.dev\" } }]
+    </string>
+    <string name="widget_name">읽는 중인 책</string>
+    <string name="widget_description">읽는 중인 책과 진행도를 보여 줘요</string>
+</resources>

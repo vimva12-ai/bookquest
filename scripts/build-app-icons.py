@@ -1,7 +1,7 @@
 """Book Quest 앱 아이콘 생성기 (32×32 픽셀 아트 → 각 크기 PNG / favicon.ico).
 
 사용법:
-    python3 scripts/build-app-icons.py            # 선택된 디자인으로 public/icons/*, src/app/favicon.ico 생성
+    python3 scripts/build-app-icons.py            # 선택된 디자인으로 public/icons/*, src/app/favicon.ico, android 런처 아이콘 생성
     python3 scripts/build-app-icons.py --preview DIR  # 시안 3종 미리보기 이미지를 DIR에 저장
 
 픽셀 아트라서 항상 정수 배율 nearest 확대만 한다 (흐려지지 않게).
@@ -232,8 +232,36 @@ def build():
     print("icons written:", key)
 
 
+def build_android():
+    """android/app/src/main/res 아래 런처·스플래시·위젯 이미지."""
+    res = ROOT / "android" / "app" / "src" / "main" / "res"
+    emblem = art(SELECTED)
+    # 적응형 아이콘 전경: 108dp 캔버스, 엠블럼은 안전 영역(지름 66dp) 안에 들어가게 59% 크기
+    for density, canvas, scale in (("mdpi", 108, 2), ("hdpi", 162, 3), ("xhdpi", 216, 4), ("xxhdpi", 324, 6), ("xxxhdpi", 432, 8)):
+        d = res / f"mipmap-{density}"
+        d.mkdir(parents=True, exist_ok=True)
+        big = emblem.resize((N * scale, N * scale), Image.NEAREST)
+        fg = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+        off = (canvas - big.width) // 2
+        fg.alpha_composite(big, (off, off))
+        fg.save(d / "ic_launcher_foreground.png")
+        # 테마 아이콘(안드로이드 13+): 모양만 쓰는 단색 실루엣
+        mono = Image.new("RGBA", fg.size, (0, 0, 0, 0))
+        mono.putalpha(fg.getchannel("A"))
+        mono.save(d / "ic_launcher_monochrome.png")
+    drawable = res / "drawable"
+    drawable.mkdir(parents=True, exist_ok=True)
+    # 앱을 열 때 잠깐 보이는 스플래시 그림 (배경색은 colors.xml)
+    emblem.resize((N * 8, N * 8), Image.NEAREST).save(drawable / "splash.png")
+    # 위젯 머리줄 아이콘
+    emblem.resize((N * 3, N * 3), Image.NEAREST).save(drawable / "widget_icon.png")
+    print("android icons written:", SELECTED)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--preview":
         preview(Path(sys.argv[2]))
     else:
         build()
+        if (ROOT / "android").exists():
+            build_android()

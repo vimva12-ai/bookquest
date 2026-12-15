@@ -1,0 +1,17 @@
+// Book Quest 안드로이드 앱: 웹 앱(https://bookquest.vimva12.workers.dev)을 Chrome으로 띄우는 TWA + 홈 화면 위젯
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "BookQuest"
+include ':app'

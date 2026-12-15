@@ -1,0 +1,72 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+// 서명 키는 저장소 밖(~/.android/bookquest)에 둔다. 잃어버리면 같은 앱으로 업데이트할 수 없고
+// 웹의 assetlinks 지문(src/lib/android-app.ts)도 바꿔야 하니 따로 백업한다
+def keystorePropsFile = new File(System.getProperty('user.home'), '.android/bookquest/keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+android {
+    namespace = 'com.bookquest.app'
+    compileSdk = 36
+
+    defaultConfig {
+        // 웹 src/lib/android-app.ts의 ANDROID_PACKAGE와 같아야 한다
+        applicationId 'com.bookquest.app'
+        minSdk 26
+        targetSdk 36
+        // 앱(위젯·설정)이 바뀌면 올린다. 화면은 웹이라 웹만 바뀌면 올릴 필요 없다
+        versionCode 1
+        versionName '1.0'
+        // 위젯이 책 목록을 읽어 오는 사이트 (res/values/strings.xml의 launch_url과 같은 곳)
+        buildConfigField 'String', 'SITE_URL', '"https://bookquest.vimva12.workers.dev"'
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePropsFile.exists()) {
+                storeFile new File(keystorePropsFile.parentFile, keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig keystorePropsFile.exists() ? signingConfigs.release : null
+            minifyEnabled false
+        }
+    }
+
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+    }
+}
+
+dependencies {
+    // TWA: 웹 앱을 Chrome(Trusted Web Activity)으로 띄운다 — Google 로그인·쿠키가 Chrome과 공유된다
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+    // 홈 화면 위젯
+    implementation 'androidx.glance:glance-appwidget:1.2.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
+}

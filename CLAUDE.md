@@ -12,6 +12,8 @@ npx tsc --noEmit  # 빌드 없이 타입 체크만
 npm run preview   # 운영과 같은 Cloudflare Workers 런타임으로 로컬 실행 (opennextjs-cloudflare build + preview, 기본 http://localhost:8787)
 npm run deploy    # 로컬에서 운영 Worker로 바로 배포 (npx wrangler login 필요). 평소에는 master push로 배포한다
 python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이어 재생성 (Python 3 + Pillow)
+python3 scripts/build-app-icons.py       # 앱 아이콘(favicon·apple-icon·public/icons·android 런처) 재생성
+cd android && ./gradlew assembleRelease  # 안드로이드 APK (JDK 21, ~/Library/Android/sdk) → android/app/build/outputs/apk/release/app-release.apk
 ```
 
 테스트 스위트는 없다. **`npx tsc --noEmit` (타입체크)가 유일한 자동 검증 수단**이므로, 빌드가 TypeScript 오류 0개일 때만 완료로 간주한다.
@@ -47,7 +49,7 @@ python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이�
 
 - **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 한 번에 조회하고 없으면 신규 행 생성. `AppShell`에 initialData로 전달.
 - **`src/components/AppShell.tsx`** — 유일한 상태 관리 허브. `character`(프로필+스탯+장비+칭호)와 `books`, `logs`를 `useState`로 보관. 탭 전환, EXP/골드 갱신, 스트릭 업데이트, 칭호 자동 해금, 장비 구매 로직이 모두 여기 있다. 각 탭 컴포넌트는 데이터를 props로 받고 game economy mutation은 콜백으로 위임한다. `quests`는 `useMemo`로 날짜 시드 기반 생성 (DB 저장 없음). 메모 목록(`reading_notes`)은 `refreshNotes`로 별도 관리. `forgottenBooks` state에 7일 이상 미열람 중인 reading 상태 책을 저장하고 리마인드 배너를 표시한다 (하루 1회, `localStorage` 키 `'bq-reminder-date'`로 중복 방지).
-- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5. `BYPASS_PATHS`(`/api/mcp`, `/.well-known/`)는 세션 처리·리다이렉트 없이 그대로 통과시킨다 — Claude 커넥터는 쿠키 없이 Bearer 토큰으로 호출하므로 `/login` 리다이렉트가 끼면 안 된다.
+- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5. `BYPASS_PATHS`(`/api/mcp`, `/.well-known/`)는 세션 처리·리다이렉트 없이 그대로 통과시킨다 — Claude 커넥터는 쿠키 없이 Bearer 토큰으로 호출하므로 `/login` 리다이렉트가 끼면 안 된다. `matcher`는 정적 파일·`favicon.ico`·`manifest.webmanifest`를 뺀다 (브라우저가 매니페스트를 쿠키 없이 받아 가서, 리다이렉트되면 설치 아이콘이 깨진다).
 
 ### 인증 흐름
 
@@ -164,6 +166,17 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - 월별 완독은 `completed_at`(UTC ISO)을 `toLocalDateStr(new Date(...))`로 바꾼 뒤 월을 자른다.
   - **장르 분포**는 "전체 / 선택 기간" 토글이 있다. 선택 기간은 독서량 카드에서 보고 있는 차트 범위(`view.chartRange`)를 따른다.
   - **나의 독서 습관 / 추천 도서** (`ReadingInsights.tsx`, 분석은 `src/lib/reading/insights.ts`의 `analyzeReading`): 규칙 기반이라 외부 호출·비용이 없다. 최근 4주 읽은 날 수·읽은 날 평균 쪽수·요일 패턴(최근 12주)·장르 비중으로 독서 유형 7가지(견습 모험가/잠든 용사/꾸준한 수도승/몰입형 광전사/주말 원정대/틈새 탐험가/자유로운 여행자) 중 하나를 고르고, 습관 요약·독서법 팁(최대 3개, 14일 이상 기록 없는 "멈춘 책"·장르 편중·3권 이상 병렬 독서·느린 완독도 반영)·독서법 책 한 권을 보여 준다. 추천 도서는 가장 적게 읽은 장르 2권 + 가장 많이 읽은 장르 1권이고(기록이 거의 없으면 장르별 입문 책), 서재에 있는 책(부제 포함 제목 앞부분 일치)과 습관 카드의 독서법 책은 뺀다. "다른 책 보기"로 순환한다. 추천 목록은 `src/lib/reading/book-picks.ts`에 손으로 정리한 실제 국내 출간 도서다 — 책을 바꿀 땐 제목·저자를 국내판과 맞출 것.
+
+### 앱 아이콘 · 안드로이드 앱 (TWA + 홈 화면 위젯)
+
+- **아이콘**: `scripts/build-app-icons.py`가 32×32 픽셀 아트(책에 꽂힌 검, `SELECTED = "A"`)를 정수 배율로만 키워 만든다. 결과: `src/app/favicon.ico`, `src/app/apple-icon.png`, `public/icons/{icon,maskable}-{192,512}.png`, `android/app/src/main/res`의 런처 전경·단색(테마 아이콘)·스플래시·위젯 아이콘. 매니페스트는 `src/app/manifest.ts`.
+- **안드로이드 앱** (`android/`, 패키지 `com.bookquest.app`): 개인용으로 APK를 직접 설치(사이드로드)한다. Play 스토어 배포 없음.
+  - 본체는 **TWA**(androidbrowserhelper `LauncherActivity`) — 운영 웹을 Chrome으로 띄운다. WebView가 아니라서 Google 로그인이 되고 Chrome 로그인 상태를 같이 쓴다. 화면은 웹이라 웹만 바뀌면 APK를 다시 만들 필요 없다. 위젯·설정 등 앱 코드가 바뀌면 `versionCode`를 올려 다시 빌드·설치.
+  - 주소창 숨김은 `/.well-known/assetlinks.json`(`src/app/.well-known/assetlinks.json/route.ts`)이 앱 서명 지문과 맞아야 된다. 패키지·지문은 `src/lib/android-app.ts`. 안 맞으면 앱이 위에 주소창이 붙은 Custom Tab으로 열린다(동작은 함).
+  - **서명 키는 저장소 밖** `~/.android/bookquest/`(`bookquest-release.jks` + `keystore.properties`). 잃어버리면 같은 앱으로 업데이트할 수 없고(지우고 새로 설치해야 함) assetlinks 지문도 바꿔야 하니 따로 백업한다.
+  - **위젯**(`android/app/src/main/java/com/bookquest/app/widget/`, Jetpack Glance): 읽는 중인 책을 완독에 가까운 순으로 보여 준다. 읽기 전용(페이지 기록은 EXP·골드 계산 때문에 앱에서). 데이터는 `/api/mcp`의 `list_books`를 Bearer 토큰으로 호출 — DB 추가 없음. 30분마다(시스템 최소값) + ↻ 버튼으로 새로고침.
+  - **위젯 연결 흐름**: 위젯 "계정 연결이 필요해요" 탭 → 앱이 `/?widget-connect=1`로 열림 → `page.tsx`가 `openWidgetConnect`를 넘겨 `WidgetConnectModal` 표시 → "연결하기"가 `connector_tokens`에 "Android 위젯" 토큰을 만들고 `intent://widget-setup?token=…`으로 `WidgetSetupActivity`에 넘김 → 앱 전용 저장소에 저장. 토큰은 노트 탭 → 🤖 Claude 연결 목록에서 지우면 끊긴다(위젯은 401을 받으면 토큰을 지우고 "연결이 끊겼어요"를 보여 준다).
+  - 버전: AGP 8.13.0 · Kotlin 2.3.21 · Gradle 8.14.3 · compileSdk 36 · minSdk 26 · Glance 1.2.0 · androidbrowserhelper 2.8.0.
 
 ### 캐릭터 렌더링 (`src/components/character/`)
 
