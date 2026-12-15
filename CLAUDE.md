@@ -9,13 +9,14 @@ npm run dev       # 개발 서버 (Next 16부터 Turbopack이 기본, http://loc
 npm run build     # 프로덕션 빌드 (next build; 타입 오류가 있어도 빌드는 통과할 수 있으므로 tsc 별도 실행 필요)
 npm run lint      # ESLint CLI (Next 16에서 `next lint` 제거, `next build`도 lint를 실행하지 않음)
 npx tsc --noEmit  # 빌드 없이 타입 체크만
-npm run preview   # Cloudflare edge 환경 로컬 프리뷰 (opennextjs-cloudflare build + wrangler pages dev)
+npm run preview   # 운영과 같은 Cloudflare Workers 런타임으로 로컬 실행 (opennextjs-cloudflare build + preview, 기본 http://localhost:8787)
+npm run deploy    # 로컬에서 운영 Worker로 바로 배포 (npx wrangler login 필요). 평소에는 master push로 배포한다
 python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이어 재생성 (Python 3 + Pillow)
 ```
 
 테스트 스위트는 없다. **`npx tsc --noEmit` (타입체크)가 유일한 자동 검증 수단**이므로, 빌드가 TypeScript 오류 0개일 때만 완료로 간주한다.
 
-배포는 `git push origin master` → GitHub → Cloudflare Pages 자동 빌드 방식을 사용한다. Windows에서 `npm run deploy` (로컬 직접 배포)는 OpenNext 호환성 이슈로 불안정하다.
+배포는 `git push origin master` → GitHub → **Cloudflare Workers Builds**가 빌드·배포하는 방식이다 (운영 주소 `https://bookquest.vimva12.workers.dev`). 자세한 내용은 아래 "배포 (Cloudflare Workers)" 참고.
 
 ## 절대 하지 말 것 (Critical Rules)
 
@@ -24,6 +25,7 @@ python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이�
 3. **EXP·골드·스트릭·스탯 변경을 탭 컴포넌트에서 직접 DB write 금지** → 반드시 AppShell의 `handleStatChange` 콜백을 통해 실행. 단, `books` 테이블 CRUD(추가/수정/삭제/목표일)는 LibraryTab에서 직접 write해도 된다.
 4. **StatsTab에서 AppShell state 변경이 자동 반영된다고 가정 금지** → StatsTab은 마운트 시 Supabase를 직접 fetch하므로 다른 탭에서 books/logs가 변경되어도 StatsTab에 즉시 반영되지 않는다. 최신 데이터를 보려면 탭 재진입(언마운트→마운트)이 필요하다.
 5. **`src/middleware.ts`를 `proxy.ts`로 바꾸지 말 것** (Next 16의 deprecation 경고·`AGENTS.md`의 "Heed deprecation notices"가 있어도) → `proxy.ts`는 Node.js 런타임 고정이고, `@opennextjs/cloudflare`는 Node.js 미들웨어를 "experimental, not officially maintained"로 취급한다. Edge 런타임 `middleware.ts`가 OpenNext 공식 지원 경로다. OpenNext가 Node.js 미들웨어를 정식 지원할 때까지 유지.
+6. **Cloudflare Pages로 되돌리지 말 것** (`wrangler.jsonc`에 `pages_build_output_dir`를 넣거나 `wrangler pages ...` 명령으로 바꾸지 말 것) → Pages Git 빌드는 배포 단계에서 자기 쪽 wrangler 3.x로 `_worker.js`를 다시 묶는데, 그 Node 폴리필이 Next 16과 맞지 않아 운영이 500으로 죽었다 (2026-12-15). 배포 섹션 참고.
 
 ## 프리뷰 정책
 
@@ -60,7 +62,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   → 미인증 시 /login 리다이렉트 (공개 경로: /login, /auth/callback / 미들웨어 우회: /api/mcp, /.well-known/)
 ```
 
-새 OAuth 제공자 추가 시 Supabase 대시보드 → Authentication → URL Configuration에 리다이렉트 URL 등록 필수. 현재 Redirect URLs: `https://bookquest-50n.pages.dev/auth/callback`, `http://localhost:3000/auth/callback`(로컬 로그인용, 2026-12-14 추가). 목록에 없는 주소로 로그인하면 Supabase가 Site URL(배포 사이트)로 돌려보낸다.
+새 OAuth 제공자 추가 시 Supabase 대시보드 → Authentication → URL Configuration에 리다이렉트 URL 등록 필수. 현재 Redirect URLs: `https://bookquest.vimva12.workers.dev/auth/callback`(운영, 2026-12-15 추가), `https://bookquest-50n.pages.dev/auth/callback`(예전 Pages 주소), `http://localhost:3000/auth/callback`(로컬 로그인용, 2026-12-14 추가). Site URL은 아직 예전 주소 `https://bookquest-50n.pages.dev`다. 목록에 없는 주소로 로그인하면 Supabase가 Site URL(배포 사이트)로 돌려보낸다.
 
 ### Supabase 클라이언트 두 가지
 
@@ -195,7 +197,7 @@ NL_CERT_KEY                   # 국립중앙도서관 Open API 인증키 — 책
                               # 알라딘 Open API는 2026-10-30 서비스 종료 — 사용 불가
 ```
 
-`.env.local.example` 참고. Cloudflare Pages 환경변수에도 동일하게 설정 필요.
+`.env.local.example` 참고. 운영(Cloudflare Workers)에서는 값을 넣는 곳이 둘로 나뉜다 → 배포 섹션 참고.
 
 ### 날짜 처리 규칙 (Critical)
 
@@ -235,12 +237,19 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 - **`/api/books/search`** — 카카오 책 검색 API 프록시. `KAKAO_REST_API_KEY`를 서버에서만 사용. `?q=검색어&size=10` 쿼리 파라미터.
 - **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 국립중앙도서관 페이지 수를 병렬 조회해 `{ data, official_pages }` 반환 (조회는 `src/lib/nl-isbn.ts`의 `fetchNlPageCount`, ISBN 서지정보 API `seoji/SearchApi.do`의 `PAGE` 필드를 `parseNlPage`로 숫자 변환, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
 
-### 배포 (Cloudflare Pages)
+### 배포 (Cloudflare Workers)
 
-- 어댑터: `@opennextjs/cloudflare` (`open-next.config.ts` 참고). OpenNext는 지원 기간이 끝난 Next 메이저(출시 2년 초과)를 빌드 거부하므로 Next·OpenNext·wrangler를 함께 최신으로 유지한다. `--dangerouslyUseUnsupportedNextVersion` 플래그는 임시방편일 뿐이다.
-- Node.js 20.9+ 필요 (Next 16 최소 요구사항). 저장소 루트의 `.node-version`(22)으로 CF Pages 빌드의 Node 버전을 고정한다 (대시보드 `NODE_VERSION` 환경변수가 있으면 그쪽이 우선 — 그 값도 20.9 이상이어야 한다).
-- CF Pages 빌드 커맨드: `npx opennextjs-cloudflare build && cp .open-next/worker.js .open-next/_worker.js && cp -r .open-next/assets/. .open-next/ && printf '{"version":1,"include":["/*"],"exclude":["/_next/static/*","/_next/image/*","/favicon.ico","/assets/*"]}' > .open-next/_routes.json`
-  - **현재 상태 (2026-12 기준):** Next 15.5.13이 OpenNext 지원 범위를 벗어나 CF 빌드가 전부 실패하자, 응급조치로 대시보드 빌드 커맨드의 `npx opennextjs-cloudflare build` 뒤에 `--dangerouslyUseUnsupportedNextVersion`을 붙여 두었다 (이 상태로 커밋 `5c61681` 배포 성공). 위 커맨드는 플래그를 뺀 **목표 상태**다. Next 16 업그레이드가 master에 배포된 것을 확인한 **뒤에** 대시보드에서 플래그를 제거하고, 새 커밋을 push해 플래그 없이 빌드되는지 확인할 것. 순서가 바뀌면 Next 15 빌드가 다시 실패한다.
-- 환경변수: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (빌드 시 필요), `KAKAO_REST_API_KEY`, `NL_CERT_KEY` (서버사이드 전용)
-- **주의:** CF Pages에서 "Retry deployment"는 해당 시점 커밋을 재빌드한다. 새 코드를 반영하려면 반드시 `git push`로 새 커밋을 트리거해야 한다.
+- 운영 주소: **`https://bookquest.vimva12.workers.dev`** (Worker 이름 `bookquest`). 2026-12-15에 Cloudflare Pages에서 옮겼다.
+- 어댑터: `@opennextjs/cloudflare` (`open-next.config.ts`, `wrangler.jsonc` 참고). OpenNext는 지원 기간이 끝난 Next 메이저(출시 2년 초과)를 빌드 거부하므로 Next·OpenNext·wrangler를 함께 최신으로 유지한다. `--dangerouslyUseUnsupportedNextVersion` 플래그는 쓰지 않는다.
+- **Workers Builds(Git 연동)**: master에 push하면 Cloudflare가 저장소의 wrangler(devDependency)로 빌드·배포한다. 그래서 로컬 `npm run preview`와 운영이 같은 방식으로 돈다. 대시보드 설정(Worker → Settings → Builds):
+  - 빌드 `npx opennextjs-cloudflare build` / 배포 `npx opennextjs-cloudflare deploy` / 미리보기 `npx opennextjs-cloudflare upload`
+  - master가 아닌 브랜치는 미리보기 버전(`<브랜치>-bookquest.vimva12.workers.dev`)으로 올라간다. 이 주소는 Supabase 허용 목록에 없어 로그인되지 않고, 아래 런타임 비밀값도 운영(Production)에만 넣었다.
+- Node.js 20.9+ 필요 (Next 16 최소 요구사항). 저장소 루트의 `.node-version`(22)으로 빌드 Node 버전을 고정한다.
+- 환경변수 위치 (OpenNext는 빌드 때 `.env*` 파일을 묶음에 넣지만, CI에는 `.env.local`이 없다):
+  - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` → **빌드 변수** (Settings → Builds → Variables and secrets). 빌드 때 클라이언트 코드에 박히므로 바꾸면 다시 빌드해야 한다.
+  - `KAKAO_REST_API_KEY`, `NL_CERT_KEY` → **런타임 비밀값** (Settings → Variables and secrets, Secret). 대시보드에서 추가하면 새 버전이 바로 배포된다.
+- 로그: `wrangler.jsonc`의 `observability`가 켜져 있어 대시보드 Worker → Observability에서 요청·오류 로그를 볼 수 있다.
+- 로컬 확인: `npm run preview`(8787) 또는 `.claude/launch.json`의 "Cloudflare Workers Preview"(3000 — Supabase 허용 목록에 있는 포트라 Google 로그인까지 된다). 배포 관련 변경은 **반드시 이걸로 먼저 확인**한다 (`next dev`는 Workers 런타임이 아니다).
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요
+- **Pages에서 옮긴 이유 (되돌리지 말 것):** Pages Git 빌드는 빌드가 끝난 뒤 배포 단계에서 Cloudflare 쪽 wrangler 3.114로 `_worker.js`를 다시 번들링한다. 그 unenv Node 폴리필은 모듈을 읽기 전용으로 만드는데, Next 16의 `fast-set-immediate`가 `setImmediate`를 덮어써서 서버 코드가 로드되지 않았다 (`Cannot read properties of undefined (reading 'require')`). 미들웨어(Edge)는 따로 묶여 멀쩡해서 `/`는 307이 나왔지만 `/login`·`/api/*`·`/auth/callback`은 500이었다. 로컬 `wrangler pages dev`(wrangler 4)로는 재현되지 않는다.
+  - 예전 Pages 프로젝트 `bookquest`(`https://bookquest-50n.pages.dev`)는 자동 배포를 꺼 둔 상태(2026-12-15)로 마지막 정상 배포(Next 15)를 계속 서비스한다. Settings → Builds의 자동 배포를 다시 켜면 Next 16 코드가 Pages로 빌드되어 500이 난다.
