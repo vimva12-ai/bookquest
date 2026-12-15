@@ -172,6 +172,8 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 - **아이콘**: `scripts/build-app-icons.py`가 32×32 픽셀 아트(책에 꽂힌 검, `SELECTED = "A"`)를 정수 배율로만 키워 만든다. 결과: `src/app/favicon.ico`, `src/app/apple-icon.png`, `public/icons/{icon,maskable}-{192,512}.png`, `android/app/src/main/res`의 런처 전경·단색(테마 아이콘)·스플래시·위젯 아이콘. 매니페스트는 `src/app/manifest.ts`.
 - **안드로이드 앱** (`android/`, 패키지 `com.bookquest.app`): 개인용으로 APK를 직접 설치(사이드로드)한다. Play 스토어 배포 없음.
   - 본체는 **TWA**(androidbrowserhelper `LauncherActivity`) — 운영 웹을 Chrome으로 띄운다. WebView가 아니라서 Google 로그인이 되고 Chrome 로그인 상태를 같이 쓴다. 화면은 웹이라 웹만 바뀌면 APK를 다시 만들 필요 없다. 위젯·설정 등 앱 코드가 바뀌면 `versionCode`를 올려 다시 빌드·설치.
+  - **매니페스트에 `ManageDataLauncherActivity` 등록 필수** — `LauncherActivity`가 시작할 때 이 화면으로 가는 "사이트 설정" 바로가기를 켜는데, 등록이 없으면 실행 즉시 `IllegalArgumentException`으로 꺼진다 (1.0에서 겪음, 1.0.1에서 수정).
+  - 앱 실행 확인: 에뮬레이터(Google Play 이미지, Chrome 포함)에 `adb install` 후 `adb logcat`으로 `FATAL`·`TwaLauncher`를 본다. 새 에뮬레이터의 Chrome 첫 실행 화면은 `/data/local/tmp/chrome-command-line`에 `_ --disable-fre` + `am set-debug-app --persistent com.android.chrome`로 건너뛴다.
   - 주소창 숨김은 `/.well-known/assetlinks.json`(`src/app/.well-known/assetlinks.json/route.ts`)이 앱 서명 지문과 맞아야 된다. 패키지·지문은 `src/lib/android-app.ts`. 안 맞으면 앱이 위에 주소창이 붙은 Custom Tab으로 열린다(동작은 함).
   - **서명 키는 저장소 밖** `~/.android/bookquest/`(`bookquest-release.jks` + `keystore.properties`). 잃어버리면 같은 앱으로 업데이트할 수 없고(지우고 새로 설치해야 함) assetlinks 지문도 바꿔야 하니 따로 백업한다.
   - **위젯**(`android/app/src/main/java/com/bookquest/app/widget/`, Jetpack Glance): 읽는 중인 책을 완독에 가까운 순으로 보여 준다. 읽기 전용(페이지 기록은 EXP·골드 계산 때문에 앱에서). 데이터는 `/api/mcp`의 `list_books`를 Bearer 토큰으로 호출 — DB 추가 없음. 30분마다(시스템 최소값) + ↻ 버튼으로 새로고침.

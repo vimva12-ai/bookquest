@@ -16,10 +16,11 @@ class WidgetSetupActivity : Activity() {
         if (token != null && WidgetPrefs.TOKEN_RE.matches(token)) {
             WidgetPrefs.setToken(this, token)
             WidgetUpdater.refreshInBackground(this)
-            Toast.makeText(this, "위젯을 연결했어요", Toast.LENGTH_SHORT).show()
+            Toast.makeText(applicationContext, "위젯을 연결했어요", Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(this, "연결 정보가 올바르지 않아요", Toast.LENGTH_SHORT).show()
+            Toast.makeText(applicationContext, "연결 정보가 올바르지 않아요", Toast.LENGTH_SHORT).show()
         }
+        // 이 화면은 바로 닫히므로 안내는 applicationContext로 띄운다 (Activity로 띄우면 닫힐 때 같이 사라진다)
         finish()
     }
 }

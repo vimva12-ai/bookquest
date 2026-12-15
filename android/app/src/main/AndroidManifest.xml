@@ -15,6 +15,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:manageSpaceActivity="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Translucent.NoTitleBar">
 
@@ -73,6 +74,14 @@
                     android:scheme="https"
                     android:host="bookquest.vimva12.workers.dev" />
             </intent-filter>
+        </activity>
+
+        <!-- 꼭 있어야 한다: LauncherActivity가 시작할 때 이 화면으로 가는 "사이트 설정" 바로가기(아이콘 길게 누르기)를 켜는데,
+             등록이 없으면 IllegalArgumentException으로 앱이 바로 꺼진다. 설정 → 앱 → 저장공간 관리에서도 이 화면이 열린다 -->
+        <activity android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity">
+            <meta-data
+                android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL"
+                android:value="@string/launch_url" />
         </activity>
 
         <provider
