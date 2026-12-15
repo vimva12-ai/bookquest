@@ -64,7 +64,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   → 미인증 시 /login 리다이렉트 (공개 경로: /login, /auth/callback / 미들웨어 우회: /api/mcp, /.well-known/)
 ```
 
-새 OAuth 제공자 추가 시 Supabase 대시보드 → Authentication → URL Configuration에 리다이렉트 URL 등록 필수. 현재 Redirect URLs: `https://bookquest.vimva12.workers.dev/auth/callback`(운영, 2026-12-15 추가), `https://bookquest-50n.pages.dev/auth/callback`(예전 Pages 주소), `http://localhost:3000/auth/callback`(로컬 로그인용, 2026-12-14 추가). Site URL은 아직 예전 주소 `https://bookquest-50n.pages.dev`다. 목록에 없는 주소로 로그인하면 Supabase가 Site URL(배포 사이트)로 돌려보낸다.
+새 OAuth 제공자 추가 시 Supabase 대시보드 → Authentication → URL Configuration에 리다이렉트 URL 등록 필수. 현재 Redirect URLs: `https://bookquest.vimva12.workers.dev/auth/callback`(운영, 2026-12-15 추가), `https://bookquest-50n.pages.dev/auth/callback`(예전 Pages 주소), `http://localhost:3000/auth/callback`(로컬 로그인용, 2026-12-14 추가). Site URL은 운영 주소 `https://bookquest.vimva12.workers.dev`다(2026-12-15에 예전 Pages 주소에서 변경). 목록에 없는 주소로 로그인하면 Supabase가 Site URL(배포 사이트)로 돌려보낸다.
 
 ### Supabase 클라이언트 두 가지
 
@@ -267,4 +267,4 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 - 로컬 확인: `npm run preview`(8787) 또는 `.claude/launch.json`의 "Cloudflare Workers Preview"(3000 — Supabase 허용 목록에 있는 포트라 Google 로그인까지 된다). 배포 관련 변경은 **반드시 이걸로 먼저 확인**한다 (`next dev`는 Workers 런타임이 아니다).
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요
 - **Pages에서 옮긴 이유 (되돌리지 말 것):** Pages Git 빌드는 빌드가 끝난 뒤 배포 단계에서 Cloudflare 쪽 wrangler 3.114로 `_worker.js`를 다시 번들링한다. 그 unenv Node 폴리필은 모듈을 읽기 전용으로 만드는데, Next 16의 `fast-set-immediate`가 `setImmediate`를 덮어써서 서버 코드가 로드되지 않았다 (`Cannot read properties of undefined (reading 'require')`). 미들웨어(Edge)는 따로 묶여 멀쩡해서 `/`는 307이 나왔지만 `/login`·`/api/*`·`/auth/callback`은 500이었다. 로컬 `wrangler pages dev`(wrangler 4)로는 재현되지 않는다.
-  - 예전 Pages 프로젝트 `bookquest`(`https://bookquest-50n.pages.dev`)는 자동 배포를 꺼 둔 상태(2026-12-15)로 마지막 정상 배포(Next 15)를 계속 서비스한다. Settings → Builds의 자동 배포를 다시 켜면 Next 16 코드가 Pages로 빌드되어 500이 난다.
+  - 예전 Pages 프로젝트 `bookquest`(`https://bookquest-50n.pages.dev`)는 자동 배포를 꺼 둔 상태(2026-12-15)이고, **모든 요청을 운영 주소로 넘기는 `_worker.js` 하나만 직접 업로드**해 두었다 (2026-12-15, `wrangler pages deploy <폴더> --project-name bookquest --branch master`). 경로·쿼리를 그대로 붙여 307로 보낸다 (`/login?x=1` → `https://bookquest.vimva12.workers.dev/login?x=1`). 저장소에는 이 파일이 없다 — 내용은 `Response.redirect("https://bookquest.vimva12.workers.dev" + pathname + search, 307)` 한 줄짜리 fetch 핸들러. 되돌리려면 Pages 대시보드 → Deployments에서 예전 배포를 "Rollback"한다. Settings → Builds의 자동 배포를 다시 켜면 Next 16 코드가 Pages로 빌드되어 500이 난다.
