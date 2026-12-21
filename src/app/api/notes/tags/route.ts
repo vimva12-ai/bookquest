@@ -13,7 +13,16 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { getClaimsSafe } from "@/lib/supabase/claims";
 import { cleanTags, inlineHashtags } from "@/lib/tags";
 import { plainNoteText } from "@/lib/wikilinks";
-import { AI_MODELS as MODELS, getAi, isQuotaError, responseText, withTimeout, type AiBinding } from "@/lib/workers-ai";
+import {
+  AI_MODELS as MODELS,
+  chatInput,
+  getAi,
+  isQuotaError,
+  responseMeta,
+  responseText,
+  withTimeout,
+  type AiBinding,
+} from "@/lib/workers-ai";
 
 const MAX_IDS = 10;
 const MIN_CHARS_FOR_AI = 12;
@@ -69,22 +78,29 @@ async function suggestTags(
     if (callMs < MIN_CALL_MS) break; // 시간이 모자라면 이번에는 그만(NULL로 남아 다음에 다시)
     try {
       const out = await withTimeout(
-        ai.run(model, {
-          messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: user },
-          ],
-          max_tokens: 512,
-          temperature: 0.2,
-        }),
+        ai.run(
+          model,
+          chatInput(
+            model,
+            [
+              { role: "system", content: SYSTEM_PROMPT },
+              { role: "user", content: user },
+            ],
+            512,
+            0.2
+          )
+        ),
         callMs
       );
-      console.log(`[tags] ${model} ok ${Date.now() - started}ms`);
       const tags = parseTagList(responseText(out)).filter(
         (t) => !bookTitle || t.replace(/\s+/g, "") !== bookTitle.replace(/\s+/g, "")
       );
-      if (tags.length > 0) return { tags };
-      // 태그를 못 뽑았으면 다음 모델로
+      if (tags.length > 0) {
+        console.log(`[tags] ${model} ok ${Date.now() - started}ms`);
+        return { tags };
+      }
+      // 태그를 못 뽑았으면 다음 모델로 (왜 못 뽑았는지 요약만 남긴다 — 본문은 로그에 넣지 않는다)
+      console.warn(`[tags] ${model} no tags ${Date.now() - started}ms (${responseMeta(out)})`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`[tags] ${model} failed after ${Date.now() - started}ms:`, message);

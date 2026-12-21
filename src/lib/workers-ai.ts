@@ -10,6 +10,22 @@ export const AI_MODELS = ["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.3-7
 
 export type AiBinding = { run: (model: string, input: unknown) => Promise<unknown> };
 
+type ChatMessage = { role: "system" | "user"; content: string };
+
+// ai.run에 넘길 입력을 모델에 맞게 만든다.
+// Gemma 4는 "생각하기"(추론)가 기본으로 켜져 있다 (Cloudflare 모델 문서: chat_template_kwargs.enable_thinking 기본값 true).
+// 운영 로그에서 Gemma가 3~17초 걸린 뒤 쓸 수 있는 답을 거의 못 내(태그 27번 중 25번 이상, 회고 1번 중 1번) 다음 모델로 넘어갔다.
+// 원인은 "max_tokens를 생각하는 데 다 써서 답(content)이 빈다"로 추정한다 — 확정은 아니고,
+// 답이 비면 남는 responseMeta 로그(finish·reasoning_tokens)로 확인할 수 있다.
+// 그래서 Gemma 4에만 생각하기를 끄는 값을 넣는다 (다른 모델은 이 값을 모르므로 넣지 않는다).
+export function chatInput(model: string, messages: ChatMessage[], maxTokens: number, temperature: number) {
+  const base = { messages, max_tokens: maxTokens, temperature };
+  if (model.startsWith("@cf/google/gemma-4")) {
+    return { ...base, chat_template_kwargs: { enable_thinking: false } };
+  }
+  return base;
+}
+
 export function getAi(): AiBinding | null {
   try {
     const env = getCloudflareContext().env as unknown as { AI?: AiBinding };
@@ -27,6 +43,22 @@ export function responseText(out: unknown): string {
   if (o?.response && typeof o.response === "object") return JSON.stringify(o.response);
   const c = o?.choices?.[0]?.message?.content;
   return typeof c === "string" ? c : "";
+}
+
+// 답이 비었을 때 원인을 로그로 남기기 위한 요약 (본문은 넣지 않는다 — 글자 수와 끝난 이유, 생각에 쓴 토큰 수만)
+export function responseMeta(out: unknown): string {
+  const o = out as {
+    choices?: { finish_reason?: unknown }[];
+    usage?: { completion_tokens?: unknown; completion_tokens_details?: { reasoning_tokens?: unknown } };
+  } | null;
+  const parts = [`chars=${responseText(out).length}`];
+  const finish = o?.choices?.[0]?.finish_reason;
+  if (typeof finish === "string") parts.push(`finish=${finish}`);
+  const completion = o?.usage?.completion_tokens;
+  if (typeof completion === "number") parts.push(`out_tokens=${completion}`);
+  const reasoning = o?.usage?.completion_tokens_details?.reasoning_tokens;
+  if (typeof reasoning === "number") parts.push(`reasoning_tokens=${reasoning}`);
+  return parts.join(" ");
 }
 
 export async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {

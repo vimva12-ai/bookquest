@@ -20,7 +20,7 @@ import { REVIEW_SYSTEM_PROMPT, buildReviewPrompt, parseReview } from "@/lib/reco
 import { toLocalDateStr } from "@/lib/date";
 import { buildWeekFacts, hasEnoughForReview, topTags } from "@/lib/record/weekly";
 import { fetchJournalAi } from "@/lib/journal-settings";
-import { AI_MODELS, getAi, isQuotaError, responseText, withTimeout } from "@/lib/workers-ai";
+import { AI_MODELS, chatInput, getAi, isQuotaError, responseMeta, responseText, withTimeout } from "@/lib/workers-ai";
 import type { WeeklyReviewContent } from "@/types/database";
 
 const COOLDOWN_MS = 30 * 60_000; // DB 함수 reserve_weekly_review의 30분과 같아야 한다
@@ -197,18 +197,23 @@ export async function POST(request: NextRequest) {
     const callStart = Date.now();
     try {
       const out = await withTimeout(
-        ai.run(model, {
-          messages: [
-            { role: "system", content: REVIEW_SYSTEM_PROMPT },
-            { role: "user", content: userPrompt },
-          ],
-          max_tokens: 1000,
-          temperature: 0.5,
-        }),
+        ai.run(
+          model,
+          chatInput(
+            model,
+            [
+              { role: "system", content: REVIEW_SYSTEM_PROMPT },
+              { role: "user", content: userPrompt },
+            ],
+            1000,
+            0.5
+          )
+        ),
         callMs
       );
       content = parseReview(responseText(out), facts);
-      console.log(`[review] ${model} ${content ? "ok" : "unparsable"} ${Date.now() - callStart}ms`);
+      if (content) console.log(`[review] ${model} ok ${Date.now() - callStart}ms`);
+      else console.warn(`[review] ${model} unparsable ${Date.now() - callStart}ms (${responseMeta(out)})`);
       if (content) {
         usedModel = model;
         break;
