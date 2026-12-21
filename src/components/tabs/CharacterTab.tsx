@@ -282,7 +282,7 @@ export function CharacterTab({ data, onTitleChange }: Props) {
                     {isHidden ? <EyeOffIcon /> : <EyeIcon />}
                   </button>
                 )}
-                <EquipmentIcon slotId={slot.id} size={24} tier={isHidden ? null : tier} />
+                <EquipmentIcon slotId={slot.id} size={32} tier={isHidden ? null : tier} />
                 <span className="text-[10px] text-gray-400 dark:text-gray-500">{slot.label}</span>
                 {tierInfo ? (
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{ backgroundColor: isHidden ? "#9CA3AF" : TIER_COLOR[tierInfo.id] }}>

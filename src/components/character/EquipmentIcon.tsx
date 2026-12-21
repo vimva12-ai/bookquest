@@ -1,4 +1,4 @@
-// 이 파일이 하는 일: 장비 슬롯별 픽셀아트 아이콘 — 스프라이트 PNG 사용, 미장착 시 SVG 플레이스홀더
+// 이 파일이 하는 일: 장비 슬롯별 픽셀아트 아이콘 — public/assets/sprites/icons/ 의 32×32 PNG, 미장착 시 SVG 플레이스홀더
 import type { EquipmentTier } from "@/types/database";
 
 interface Props {
@@ -59,10 +59,10 @@ const SLOT_PLACEHOLDERS: Record<string, PlaceholderFn> = {
   ),
 };
 
-export function EquipmentIcon({ slotId, tier, size = 24 }: Props) {
+export function EquipmentIcon({ slotId, tier, size = 32 }: Props) {
   if (tier) {
-    // 장착 중: 스프라이트 PNG 사용
-    const src = `/assets/sprites/${slotId}_${tier}.png`;
+    // 장착 중: 32×32 도트 아이콘 (size는 32의 정수배일 때 가장 선명하다)
+    const src = `/assets/sprites/icons/${slotId}_${tier}.png`;
     return (
       <div style={{ width: size, height: size, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -70,9 +70,9 @@ export function EquipmentIcon({ slotId, tier, size = 24 }: Props) {
           src={src}
           alt={`${slotId} ${tier}`}
           style={{
-            maxWidth: size,
-            maxHeight: size,
-            imageRendering: "pixelated",
+            width: size,
+            height: size,
+            imageRendering: size % 32 === 0 ? "pixelated" : "auto",
             objectFit: "contain",
           }}
           draggable={false}

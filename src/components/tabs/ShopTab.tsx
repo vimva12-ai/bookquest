@@ -76,7 +76,7 @@ export function ShopTab({ gold, equipment, onPurchase }: Props) {
                   : "border-gray-100 dark:border-gray-800 bg-white dark:bg-[#242B24]"
               }`}
             >
-              <EquipmentIcon slotId={slot.id} size={28} tier={equippedTier} />
+              <EquipmentIcon slotId={slot.id} size={32} tier={equippedTier} />
               <span className="text-xs text-gray-500 dark:text-gray-400">{slot.label}</span>
               {tierInfo ? (
                 <span

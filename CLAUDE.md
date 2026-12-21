@@ -11,7 +11,7 @@ npm run lint      # ESLint CLI (Next 16에서 `next lint` 제거, `next build`�
 npx tsc --noEmit  # 빌드 없이 타입 체크만
 npm run preview   # 운영과 같은 Cloudflare Workers 런타임으로 로컬 실행 (opennextjs-cloudflare build + preview, 기본 http://localhost:8787)
 npm run deploy    # 로컬에서 운영 Worker로 바로 배포 (npx wrangler login 필요). 평소에는 master push로 배포한다
-python3 scripts/build-fitted-sprites.py  # 캐릭터에 입히는 장비 레이어 재생성 (Python 3 + Pillow)
+python3 scripts/build-character-sprites.py --out public/assets/sprites  # 캐릭터·장비·아이콘 도트 그림 재생성 (Python 3 + Pillow)
 python3 scripts/build-app-icons.py       # 앱 아이콘(favicon·apple-icon·public/icons·android 런처) 재생성
 cd android && ./gradlew assembleRelease  # 안드로이드 APK (JDK 21, ~/Library/Android/sdk) → android/app/build/outputs/apk/release/app-release.apk
 ```
@@ -195,24 +195,19 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 ### 캐릭터 렌더링 (`src/components/character/`)
 
-원본 스프라이트 파일은 `public/assets/sprites/`에 위치한다. 파일명 규칙:
-- 캐릭터: `char_male.png`, `char_female.png`
-- 장비: `{슬롯}_{등급}.png` (예: `helmet_gold.png`, `boots_challenger.png`)
+모든 캐릭터·장비 그림은 `scripts/build-character-sprites.py`가 코드로 직접 찍어 만든다(외부 원본 이미지 없음). "숲속의 작은 기사 + 책 테마" 2등신 도트, 진갈색 1px 외곽선, 투명도는 0/255만(흐림 없음). 디자인은 Codex(GPT)와 함께 잡았다.
+- `public/assets/sprites/character/` — 72×72 레이어. `base_male.png`, `base_female.png` + 장비 `{슬롯}_{등급}.png`(남녀 공용). 모두 같은 몸 틀 기준이라 `PixelCharacter`는 위치 계산 없이 `inset: 0`으로 겹치기만 한다. 순서: cloak → base → boots → armor → helmet → shield → weapon. 어떤 부위·등급 조합이든 자연스럽게 겹치도록 그렸다.
+- `public/assets/sprites/icons/` — 32×32 상점·장비 목록 아이콘(`EquipmentIcon`). 같은 그림체.
+- 도트가 고르게 보이도록 정수배로만 그린다: 캐릭터는 72의 배수(CharacterTab 144, ShopTab 미리보기 72), 아이콘은 32. 정수배가 아니면 `image-rendering: auto`로 부드럽게 바뀐다.
 
 슬롯 ID: `helmet` · `armor` · `cloak` · `weapon` · `shield` · `boots`  
 등급 ID: `iron` · `bronze` · `silver` · `gold` · `platinum` · `master` · `challenger`
 
-**원본 아이콘은 상점·장비 목록용(`EquipmentIcon`)이고, 캐릭터에는 직접 얹지 않는다.** 캐릭터에 입힌 모습은 `scripts/build-fitted-sprites.py`가 미리 만든 `public/assets/sprites/fitted/{male|female}/` 레이어를 쓴다.
-- 모든 레이어가 같은 144×144 캔버스라서 `PixelCharacter`는 위치 계산 없이 `inset: 0`으로 겹치기만 한다. 순서: cloak → base → boots → armor → helmet → shield → weapon.
-- 스크립트가 하는 일:
-  - 원본 캐릭터/아이콘의 가이드선(얇은 회색 직선)과 흰 테두리를 지운다.
-  - 셔츠·바지 안쪽을 채운다. 원본은 옷 안쪽이 투명해서 다크모드에서 옷이 검게 보였다.
-  - 몸 부위(목·손·다리·얼굴)를 픽셀 색으로 찾은 뒤 장비를 각 부위 윤곽에 맞춰 늘리고 잘라 낸다. 갑옷은 옷 영역, 부츠는 다리 윤곽에 줄 단위로 맞춘다(오른짝을 좌우 반전해 왼발에 사용). 투구는 얼굴을 뚫고, 무기는 오른손 손잡이에 맞춘다.
-- `size`가 144보다 작으면 `image-rendering: auto`로 부드럽게 축소한다. nearest 축소는 1px 윤곽선을 빠뜨린다. CharacterTab은 1:1인 144, ShopTab 미리보기는 72.
+**등급 구분**: 배지 색(`EQUIPMENT_TIERS.color`)은 그대로 두고, 그림에서 금속 밝기·재질·천 색·장식으로 구분한다. Iron(#9E9E9E)과 Silver(#90A4AE)는 배지 색이 거의 같아서 그림에서 특히 다르게 했다: Iron은 짙은 무광 회색+갈색 가죽끈·리벳, Silver는 흰빛 광택 강철+남색 망토. Bronze는 주황빛 구리(금과 다르게), Platinum은 하늘색+얼음 결정, Master는 보라+작은 뿔, Challenger는 빨강+불꽃 왕관. 높은 등급일수록 장식과 실루엣이 커진다. 스크립트를 실행하면 등급 간 금속 색 차이(ΔE)를 표로 출력한다(별표 = 20 미만 — 금속 중간색은 모두 36 이상).
 
 **성별 선택**: `localStorage` 키 `'bq-character-gender'`에 저장. `AppShell`을 거치지 않으므로 탭 전환 후 ShopTab 진입 시 최신값 반영됨.
 
-새 스프라이트 추가·수정 시: `public/assets/sprites/`에 원본을 넣고(파일명 규칙 준수) `python3 scripts/build-fitted-sprites.py`를 실행해 `fitted/` 레이어를 다시 만든다. 새 등급/부위면 스크립트의 `TIERS`/`SLOTS`에도 추가할 것. 결과는 꼭 눈으로 확인한다. 부위 감지가 색 기준이라 캐릭터 원본을 바꾸면 목·다리 위치 감지가 틀어질 수 있다.
+그림 수정·등급 추가 시: 스크립트의 `PALETTES`(등급별 배지색·금속 5단계·천 4단계)와 부위별 함수(`helmet()` 등)를 고치고 `python3 scripts/build-character-sprites.py --out public/assets/sprites --preview <임시폴더>`로 다시 만든다. 결과는 미리보기 시트(등급 전체·아이콘·혼합 착용)로 꼭 눈으로 확인한다.
 
 ### 환경변수
 

@@ -31,53 +31,16 @@ export function CreditsModal({ onClose }: Props) {
           이 앱에서 사용된 에셋의 저작권은 각 원작자에게 있습니다.
         </p>
 
-        {/* 캐릭터 스프라이트 */}
+        {/* 캐릭터·장비 그림 */}
         <section className="mb-4">
           <h3 className="text-xs font-bold text-[#3D5A3E] dark:text-[#6BA368] uppercase tracking-wide mb-2">
-            캐릭터 스프라이트
+            캐릭터·장비 그림
           </h3>
           <div className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-3 text-xs space-y-1">
-            <p className="font-semibold text-gray-700 dark:text-gray-300">
-              LPC Medieval Fantasy Character Sprites
-            </p>
+            <p className="font-semibold text-gray-700 dark:text-gray-300">Book Quest 자체 제작 도트 그림</p>
             <p className="text-gray-500 dark:text-gray-400">
-              by wulax (based on work by Redshrike)
+              외부 그림 없이 코드로 한 점씩 그렸어요. 디자인은 OpenAI Codex(GPT)와 함께 잡았어요.
             </p>
-            <p className="text-gray-500 dark:text-gray-400">
-              License: CC-BY-SA 3.0 / CC-BY 3.0
-            </p>
-            <a
-              href="https://opengameart.org/content/lpc-medieval-fantasy-character-sprites"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-500 hover:underline break-all"
-            >
-              opengameart.org
-            </a>
-          </div>
-        </section>
-
-        {/* 장비 아이콘 */}
-        <section className="mb-4">
-          <h3 className="text-xs font-bold text-[#3D5A3E] dark:text-[#6BA368] uppercase tracking-wide mb-2">
-            장비 아이콘
-          </h3>
-          <div className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-3 text-xs space-y-1">
-            <p className="font-semibold text-gray-700 dark:text-gray-300">
-              Free Pixel Art Weapon Icons
-            </p>
-            <p className="text-gray-500 dark:text-gray-400">by MedievalMore</p>
-            <p className="text-gray-500 dark:text-gray-400">
-              License: 상업/비상업 사용 가능 (수정/리컬러 허용)
-            </p>
-            <a
-              href="https://medievalmore.itch.io/free-weapon-icons"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-500 hover:underline"
-            >
-              medievalmore.itch.io
-            </a>
           </div>
         </section>
 
@@ -101,10 +64,6 @@ export function CreditsModal({ onClose }: Props) {
           </div>
         </section>
 
-        {/* CC-BY-SA 안내 */}
-        <p className="text-[11px] text-gray-400 dark:text-gray-600 text-center leading-relaxed">
-          CC-BY-SA 3.0 라이선스 에셋은 수정 시 동일 라이선스 적용 필요
-        </p>
       </div>
     </div>
   );
