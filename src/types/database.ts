@@ -113,6 +113,8 @@ export interface ReadingNote {
   is_public: boolean;
   source: NoteSource;
   source_app: string | null; // 외부 메모를 보낸 앱 ('manual' | 'claude' | 'pickle' | ...)
+  // 자동/직접 태그 (# 없이). supabase-migration-book-memo-tags.sql 적용 전에는 칸이 없어 undefined
+  tags?: string[] | null;
   created_at: string;
 }
 

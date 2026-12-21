@@ -3,12 +3,19 @@
 // - 외부 메모: 책과 무관한 메모. 여기서 직접 추가/수정/삭제하거나, Claude 커넥터(/api/mcp)로 들어온다
 // - 연결 지도: 책·메모·연결을 그래프로 (NoteGraphView)
 // - 메모 본문을 누르면 메모 상세(NoteDetailModal: 연결된 메모·주변 지도), 입력창에서 [[ 로 다른 메모 링크
+// - 검색(본문·책 제목·태그) + 책별 필터 + 태그 칩(누르면 그 태그 메모를 책·외부 구분 없이 모아 보기)
+// - "🌱 그때의 내 생각": 14일 넘은 메모 하나를 날짜 시드로 골라 위에 보여 준다 (같은 날엔 같은 메모)
+// - 태그는 저장 후 AI가 자동으로 붙인다(useNoteGraph.autoTag). 같은 태그 메모는 카드 아래 "🏷 같은 태그 메모"로 이어진다
 // 외부 메모는 퀘스트·EXP에 반영하지 않는다 (AppShell.refreshNotes가 책 메모만 집계)
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
-import { formatNoteDate, linkWikiTargets, noteOriginLabel } from "@/lib/notes";
+import { friendlyNoteDate, linkWikiTargets, noteOriginLabel, sourceAppLabel } from "@/lib/notes";
+import { cleanTags, matchesTagQuery, noteTags, tagRelated, topTags } from "@/lib/tags";
+import { plainNoteText } from "@/lib/wikilinks";
+import { toLocalDateStr } from "@/lib/date";
+import { TagChips } from "@/components/notes/TagChips";
 import { useNoteGraph } from "@/components/notes/useNoteGraph";
 import { LinkPickerModal } from "@/components/notes/LinkPickerModal";
 import { LinkedNotes } from "@/components/notes/LinkedNotes";
@@ -17,7 +24,22 @@ import { NoteGraphView } from "@/components/notes/NoteGraphView";
 import { NoteDetailModal } from "@/components/notes/NoteDetailModal";
 import { NoteText } from "@/components/notes/NoteText";
 import { WikiTextarea } from "@/components/notes/WikiTextarea";
-import type { Book, NoteSource } from "@/types/database";
+import type { Book, NoteSource, ReadingNote } from "@/types/database";
+
+const LOOKBACK_MIN_DAYS = 14;
+
+// 같은 날짜면 같은 값 (그때의 내 생각 고르기)
+function dateSeed(dateStr: string): number {
+  let h = 0;
+  for (const ch of dateStr) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return h;
+}
+
+function daysSince(iso: string, today: string): number {
+  const from = new Date(`${toLocalDateStr(new Date(iso))}T00:00:00`).getTime();
+  const to = new Date(`${today}T00:00:00`).getTime();
+  return Math.round((to - from) / 86_400_000);
+}
 
 interface Props {
   userId: string;
@@ -25,7 +47,8 @@ interface Props {
 }
 
 export function NotesTab({ userId, books }: Props) {
-  const { notes, links, linkMap, noteById, refIndex, loading, reload, toggleLink } = useNoteGraph(userId);
+  const { notes, links, linkMap, noteById, refIndex, tagIndex, taggingIds, autoTag, loading, reload, toggleLink } =
+    useNoteGraph(userId);
   const bookTitleById = useMemo(() => new Map(books.map((b) => [b.id, b.title])), [books]);
 
   const [section, setSection] = useState<NoteSource | "graph">("book");
@@ -39,12 +62,67 @@ export function NotesTab({ userId, books }: Props) {
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState("");
+  const [editTags, setEditTags] = useState("");
+  const [editTagsStart, setEditTagsStart] = useState(""); // 수정 시작 때의 태그 (건드렸는지 비교용)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
+  // 검색·필터
+  const [query, setQuery] = useState("");
+  const [bookFilter, setBookFilter] = useState<string | null>(null);
+  const q = query.trim();
+  const tagQuery = q.startsWith("#") ? q.slice(1).trim() : "";
+  const textQuery = tagQuery ? "" : q.toLowerCase();
 
   const bookNotes = notes.filter((n) => n.source !== "external");
   const externalNotes = notes.filter((n) => n.source === "external");
-  const visible = section === "external" ? externalNotes : bookNotes;
   const pickerNote = pickerNoteId ? noteById.get(pickerNoteId) : undefined;
+
+  // 메모가 있는 책 (최근 메모 순) — 책별 필터 칩
+  const booksWithNotes = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const n of notes) if (n.source !== "external" && n.book_id) m.set(n.book_id, (m.get(n.book_id) ?? 0) + 1);
+    return [...m.entries()].map(([id, count]) => ({ id, count, title: bookTitleById.get(id) ?? "삭제된 책" }));
+  }, [notes, bookTitleById]);
+
+  // 메모별 "같은 태그 메모" — 메모·연결이 바뀔 때만 계산 (입력·검색할 때마다 다시 하지 않게)
+  const tagRelatedById = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof tagRelated>>();
+    for (const n of notes) m.set(n.id, tagRelated(n, tagIndex, noteById, linkMap.get(n.id), 5));
+    return m;
+  }, [notes, tagIndex, noteById, linkMap]);
+
+  // 두 개 이상 메모를 잇는 태그만 (실제로 연결이 생기는 태그)
+  const connectingTags = useMemo(() => topTags(notes, 30).filter((t) => t.count >= 2), [notes]);
+
+  function matchesText(n: ReadingNote): boolean {
+    if (!textQuery) return true;
+    const hay = `${plainNoteText(n.content)} ${noteOriginLabel(n, bookTitleById)} ${noteTags(n).join(" ")}`.toLowerCase();
+    return hay.includes(textQuery);
+  }
+
+  // 태그로 찾을 때는 책 메모·외부 메모를 가리지 않고 모은다.
+  // 있는 태그와 똑같으면 정확히 그 태그만(칩 숫자와 맞게), 아니면 앞부분 입력 중이므로 포함 검색
+  const exactTag = Boolean(tagQuery) && tagIndex.has(tagQuery.toLowerCase());
+  const visible = tagQuery
+    ? notes.filter((n) => matchesTagQuery(n, tagQuery, exactTag))
+    : (section === "external" ? externalNotes : bookNotes).filter(
+        (n) => (section !== "book" || !bookFilter || n.book_id === bookFilter) && matchesText(n)
+      );
+  const filtering = Boolean(q) || Boolean(bookFilter && section === "book");
+
+  // 🌱 그때의 내 생각
+  const today = toLocalDateStr();
+  const throwback = useMemo(() => {
+    const old = notes.filter((n) => daysSince(n.created_at, today) >= LOOKBACK_MIN_DAYS && plainNoteText(n.content).trim());
+    if (old.length === 0) return null;
+    const pick = [...old].sort((a, b) => a.id.localeCompare(b.id))[dateSeed(today) % old.length];
+    return { note: pick, days: daysSince(pick.created_at, today) };
+  }, [notes, today]);
+
+  function searchTag(tag: string) {
+    setQuery(`#${tag}`);
+    if (section === "graph") setSection("book");
+  }
 
   useEffect(() => {
     if (!toast) return;
@@ -80,13 +158,21 @@ export function NotesTab({ userId, books }: Props) {
     setContent("");
     if (failed) setToast("[[링크]] 일부를 연결하지 못했어요");
     await reload();
+    void autoTag([data.id]);
   }
 
   async function handleEditSave() {
     if (!editingId || !editContent.trim()) return;
     const supabase = getSupabaseBrowserClient();
     const text = editContent.trim();
-    const { error } = await supabase.from("reading_notes").update({ content: text }).eq("id", editingId);
+    const original = noteById.get(editingId);
+    // 태그 칸 마이그레이션 전이면(undefined) 보내지 않고, 태그 입력을 건드리지 않았으면 그대로 둔다 (NULL이면 AI가 채움)
+    // (수정 중에 AI 태그가 도착해도 지우지 않게 "수정 시작 때 값"과 비교)
+    const tagsChanged = original?.tags !== undefined && editTags.trim().replace(/\s+/g, " ") !== editTagsStart;
+    const { error } = await supabase
+      .from("reading_notes")
+      .update({ content: text, ...(tagsChanged ? { tags: cleanTags(editTags.split(/[\s,#]+/)) } : {}) })
+      .eq("id", editingId);
     if (error) {
       setToast("수정하지 못했어요");
       return;
@@ -114,73 +200,312 @@ export function NotesTab({ userId, books }: Props) {
     if (message) setToast(message);
   }
 
+  const actionCls = "min-h-9 px-2.5 rounded-lg text-[13px] font-medium transition-colors";
+  const inputCls =
+    "w-full text-base leading-6 bg-gray-50 dark:bg-[#1A1F1A] border border-gray-200 dark:border-gray-700 rounded-xl p-3 resize-none focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-100 placeholder:text-gray-500 dark:placeholder:text-gray-400";
+  const chipCls = (on: boolean) =>
+    `shrink-0 min-h-9 px-3 rounded-full text-[13px] font-medium transition-colors ${
+      on
+        ? "bg-[#3D5A3E] text-white"
+        : "bg-white dark:bg-[#242B24] text-gray-600 dark:text-gray-300 border border-[#E3DED5] dark:border-[#333D33]"
+    }`;
+
+  function renderCard(note: ReadingNote) {
+    const isExternal = note.source === "external";
+    const linkedIds = linkMap.get(note.id);
+    const title = isExternal
+      ? `📥 ${sourceAppLabel(note.source_app)}`
+      : `📖 ${(note.book_id && bookTitleById.get(note.book_id)) || "삭제된 책"}`;
+    return (
+      <article key={note.id} className="bg-white dark:bg-[#242B24] rounded-2xl p-4 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`text-sm font-semibold truncate ${
+              isExternal ? "text-[#B0652A] dark:text-[#E0A060]" : "text-[#3D5A3E] dark:text-[#6BA368]"
+            }`}
+          >
+            {title}
+          </span>
+          {note.page ? <span className="flex-shrink-0 text-xs font-medium text-gray-500 dark:text-gray-400">p.{note.page}</span> : null}
+        </div>
+
+        {editingId === note.id ? (
+          <div className="mt-2">
+            <WikiTextarea
+              value={editContent}
+              onChange={setEditContent}
+              notes={notes}
+              bookTitleById={bookTitleById}
+              excludeId={note.id}
+              className={inputCls}
+              rows={4}
+              toolbar={{}}
+            />
+            {note.tags !== undefined && (
+              <label className="mt-2 flex items-center gap-2">
+                <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">🏷 태그</span>
+                <input
+                  value={editTags}
+                  onChange={(e) => setEditTags(e.target.value)}
+                  placeholder="띄어쓰기로 구분 (예: 습관 루틴)"
+                  className="flex-1 min-w-0 min-h-9 text-sm bg-gray-50 dark:bg-[#1A1F1A] border border-gray-200 dark:border-gray-700 rounded-lg px-2.5 focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-700 dark:text-gray-200 placeholder:text-gray-500 dark:placeholder:text-gray-400"
+                />
+              </label>
+            )}
+            <div className="flex justify-end gap-1.5 mt-2">
+              <button
+                onClick={() => setEditingId(null)}
+                className={`${actionCls} text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10`}
+              >
+                취소
+              </button>
+              <button onClick={handleEditSave} className={`${actionCls} px-4 bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white`}>
+                저장
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <p
+              onClick={() => setDetailId(note.id)}
+              className="mt-1.5 text-[15px] leading-7 text-gray-800 dark:text-gray-100 whitespace-pre-wrap break-words cursor-pointer"
+            >
+              <NoteText content={note.content} refIndex={refIndex} onOpen={setDetailId} />
+            </p>
+            <TagChips
+              tags={noteTags(note)}
+              onTagClick={searchTag}
+              activeTag={tagQuery}
+              pending={taggingIds.has(note.id)}
+              className="mt-2"
+            />
+            <div className="flex items-center justify-between gap-2 mt-2">
+              <span className="text-xs text-gray-500 dark:text-gray-400">{friendlyNoteDate(note.created_at)}</span>
+              <div className="flex gap-0.5 items-center -mr-2.5">
+                {deleteConfirmId === note.id ? (
+                  <>
+                    <span className="text-[13px] text-gray-600 dark:text-gray-300 mr-1">삭제할까요?</span>
+                    <button
+                      onClick={() => handleDelete(note.id)}
+                      className={`${actionCls} bg-[#B85C4A] text-white hover:bg-[#A04A38]`}
+                    >
+                      삭제
+                    </button>
+                    <button
+                      onClick={() => setDeleteConfirmId(null)}
+                      className={`${actionCls} text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10`}
+                    >
+                      취소
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => setPickerNoteId(note.id)}
+                      className={`${actionCls} text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10`}
+                    >
+                      🔗 연결
+                    </button>
+                    {isExternal && (
+                      <>
+                        <button
+                          onClick={() => {
+                            setEditingId(note.id);
+                            setEditContent(note.content);
+                            setEditTags((note.tags ?? []).join(" "));
+                            setEditTagsStart((note.tags ?? []).join(" "));
+                          }}
+                          className={`${actionCls} text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10`}
+                        >
+                          수정
+                        </button>
+                        <button
+                          onClick={() => setDeleteConfirmId(note.id)}
+                          className={`${actionCls} text-[#B85C4A]/80 dark:text-[#C97060]/80 hover:bg-[#B85C4A]/10`}
+                        >
+                          삭제
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            <LinkedNotes
+              linkedIds={linkedIds}
+              noteById={noteById}
+              bookTitleById={bookTitleById}
+              onOpen={setDetailId}
+              tagRelated={tagRelatedById.get(note.id)}
+            />
+          </>
+        )}
+      </article>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      {/* 제목 + 섹션 전환 */}
-      <div className="flex items-start justify-between gap-2">
+      {/* 제목 + Claude 연결 */}
+      <div className="flex items-start justify-between gap-2 pt-1">
         <div>
           <h1 className="text-lg font-bold text-gray-800 dark:text-gray-100">🗒️ 노트</h1>
-          <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
-            메모끼리 연결해서 생각을 이어보세요
-          </p>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">태그와 연결로 생각을 이어 보세요</p>
         </div>
         <button
           onClick={() => setShowConnect(true)}
-          className="flex-shrink-0 text-xs px-3 py-1.5 rounded-full bg-white dark:bg-[#242B24] text-[#3D5A3E] dark:text-[#6BA368] shadow-sm hover:shadow transition-shadow"
+          className="flex-shrink-0 text-xs font-medium px-3 py-2 rounded-xl bg-white dark:bg-[#242B24] text-[#3D5A3E] dark:text-[#6BA368] border border-[#E3DED5] dark:border-[#333D33] hover:border-[#5B8C5A]/50 transition-colors"
         >
           🤖 Claude 연결
         </button>
       </div>
 
-      <div className="grid grid-cols-3 gap-1 p-1 bg-gray-100 dark:bg-[#1A1F1A] rounded-xl">
+      <div className="grid grid-cols-3 gap-1 p-1 bg-[#E9E5DD] dark:bg-[#1A1F1A] rounded-xl">
         {([
           { id: "book", label: "📖 책 메모", count: bookNotes.length },
           { id: "external", label: "📥 외부 메모", count: externalNotes.length },
           { id: "graph", label: "🕸️ 연결 지도", count: null },
-        ] as const).map((s) => (
+        ] as const).map((sec) => (
           <button
-            key={s.id}
-            onClick={() => setSection(s.id)}
+            key={sec.id}
+            onClick={() => {
+              setSection(sec.id);
+              if (tagQuery) setQuery("");
+            }}
             className={`py-2 rounded-lg text-xs font-medium transition-colors ${
-              section === s.id
+              section === sec.id && !tagQuery
                 ? "bg-white dark:bg-[#242B24] text-[#3D5A3E] dark:text-[#6BA368] shadow-sm"
-                : "text-gray-400 dark:text-gray-500"
+                : "text-gray-600 dark:text-gray-400"
             }`}
           >
-            {s.label} {s.count !== null && <span className="opacity-70">{s.count}</span>}
+            {sec.label} {sec.count !== null && <span className="opacity-70">{sec.count}</span>}
           </button>
         ))}
       </div>
 
+      {/* 검색 + 필터 (연결 지도에서는 숨김) */}
+      {section !== "graph" && (
+        <div className="flex flex-col gap-2.5">
+          <div className="relative">
+            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none">🔍</span>
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={section === "book" ? "책 제목·메모·#태그 검색" : "메모·#태그 검색"}
+              aria-label="메모 검색"
+              className="w-full h-11 rounded-xl pl-10 pr-10 text-base bg-white dark:bg-[#242B24] border border-[#E3DED5] dark:border-[#333D33] focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-100 placeholder:text-gray-500 dark:placeholder:text-gray-400"
+            />
+            {query && (
+              <button
+                onClick={() => setQuery("")}
+                aria-label="검색어 지우기"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full text-gray-500 hover:bg-gray-100 dark:hover:bg-white/10"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          {/* 책별 필터 */}
+          {section === "book" && !tagQuery && booksWithNotes.length > 1 && (
+            <div className="flex gap-2 overflow-x-auto scrollbar-hide -mx-4 px-4">
+              <button onClick={() => setBookFilter(null)} className={chipCls(!bookFilter)}>
+                전체 {bookNotes.length}
+              </button>
+              {booksWithNotes.map((b) => (
+                <button
+                  key={b.id}
+                  onClick={() => setBookFilter(bookFilter === b.id ? null : b.id)}
+                  className={chipCls(bookFilter === b.id)}
+                >
+                  {b.title.length > 10 ? `${b.title.slice(0, 10)}…` : b.title} {b.count}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 연결을 만드는 태그 (두 메모 이상) */}
+          {connectingTags.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide -mx-4 px-4">
+              <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400 mr-0.5">🏷</span>
+              {connectingTags.map(({ tag, count }) => {
+                const on = tagQuery.toLowerCase() === tag.toLowerCase();
+                return (
+                  <button
+                    key={tag}
+                    onClick={() => (on ? setQuery("") : searchTag(tag))}
+                    className={`shrink-0 min-h-8 px-2.5 rounded-full text-[13px] transition-colors ${
+                      on
+                        ? "bg-[#8A6420] text-white"
+                        : "bg-[#C4933F]/12 text-[#8A6420] dark:bg-[#C4933F]/20 dark:text-[#E0B868] hover:bg-[#C4933F]/25"
+                    }`}
+                  >
+                    #{tag} <span className="opacity-70">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {tagQuery && (
+            <p className="text-[13px] text-gray-600 dark:text-gray-300">
+              <b className="text-[#8A6420] dark:text-[#E0B868]">#{tagQuery}</b> 태그 메모 {visible.length}개 · 책 메모와 외부 메모를 함께 보여 줘요
+            </p>
+          )}
+        </div>
+      )}
+
       {/* 외부 메모 직접 입력 */}
-      {section === "external" && (
-        <div className="bg-white dark:bg-[#242B24] rounded-2xl p-3 shadow-sm">
+      {section === "external" && !tagQuery && (
+        <div className="bg-white dark:bg-[#242B24] rounded-2xl p-4 shadow-sm">
           <WikiTextarea
             value={content}
             onChange={setContent}
             notes={notes}
             bookTitleById={bookTitleById}
-            placeholder="책과 상관없는 메모를 적어보세요... ([[ 로 다른 메모 연결)"
-            className="w-full text-sm bg-gray-50 dark:bg-[#1A1F1A] rounded-xl px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-200 placeholder:text-gray-300 dark:placeholder:text-gray-600"
+            placeholder="책과 상관없는 생각을 적어 보세요"
+            className={inputCls}
             rows={3}
+            toolbar={{
+              end: (
+                <button
+                  onClick={handleAdd}
+                  disabled={!content.trim() || saving}
+                  className="flex-shrink-0 min-h-9 px-4 bg-[#3D5A3E] hover:bg-[#2D4A2E] disabled:opacity-40 text-white text-sm font-semibold rounded-xl transition-colors"
+                >
+                  {saving ? "저장 중…" : "저장"}
+                </button>
+              ),
+            }}
           />
-          <div className="flex items-center justify-between mt-2">
-            <span className="text-[10px] text-gray-300 dark:text-gray-600">{content.length}자</span>
-            <button
-              onClick={handleAdd}
-              disabled={!content.trim() || saving}
-              className="px-3 py-1.5 bg-[#3D5A3E] hover:bg-[#2D4A2E] disabled:opacity-40 text-white text-xs font-medium rounded-xl transition-colors"
-            >
-              {saving ? "저장 중..." : "저장"}
-            </button>
-          </div>
         </div>
+      )}
+
+      {/* 🌱 그때의 내 생각 */}
+      {section !== "graph" && !filtering && throwback && (
+        <button
+          onClick={() => setDetailId(throwback.note.id)}
+          className="text-left rounded-2xl p-4 bg-gradient-to-br from-[#F3EBDD] to-[#EEF3EE] dark:from-[#2A2A1F] dark:to-[#1F2A1F] border border-[#E6D9C0] dark:border-[#3D4A30]"
+        >
+          <span className="flex items-center justify-between">
+            <span className="text-[13px] font-semibold text-[#8A6420] dark:text-[#E0B868]">🌱 그때의 내 생각</span>
+            <span className="text-xs text-gray-500 dark:text-gray-400">{throwback.days}일 전</span>
+          </span>
+          <span className="block mt-2 text-[15px] leading-7 text-gray-800 dark:text-gray-100 line-clamp-3 break-words">
+            “{plainNoteText(throwback.note.content)}”
+          </span>
+          <span className="flex items-center justify-between mt-2 text-xs">
+            <span className="text-gray-500 dark:text-gray-400 truncate">{noteOriginLabel(throwback.note, bookTitleById)}</span>
+            <span className="flex-shrink-0 font-medium text-[#3D5A3E] dark:text-[#6BA368]">다시 읽기 ›</span>
+          </span>
+        </button>
       )}
 
       {/* 메모 목록 / 연결 지도 */}
       {loading ? (
-        <p className="text-xs text-gray-400 text-center py-8">불러오는 중...</p>
-      ) : section === "graph" ? (
+        <p className="text-sm text-gray-500 text-center py-8">불러오는 중…</p>
+      ) : section === "graph" && !tagQuery ? (
         <NoteGraphView
           notes={notes}
           links={links}
@@ -192,120 +517,28 @@ export function NotesTab({ userId, books }: Props) {
           onOpen={setDetailId}
         />
       ) : visible.length === 0 ? (
-        <p className="text-xs text-gray-400 text-center py-8 leading-relaxed whitespace-pre-line">
-          {section === "book"
-            ? "아직 책 메모가 없어요.\n서재에서 책의 📝 메모 버튼으로 적어보세요."
-            : "아직 외부 메모가 없어요.\n위에서 직접 적거나, 🤖 Claude 연결 후 Claude에게 메모를 부탁해 보세요."}
-        </p>
+        filtering ? (
+          <div className="text-center py-8">
+            <p className="text-sm text-gray-500 dark:text-gray-400">일치하는 메모가 없어요</p>
+            <button
+              onClick={() => {
+                setQuery("");
+                setBookFilter(null);
+              }}
+              className="mt-2 min-h-9 px-3 rounded-lg text-[13px] font-medium text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10"
+            >
+              검색 초기화
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-8 leading-relaxed whitespace-pre-line">
+            {section === "book"
+              ? "아직 책 메모가 없어요.\n서재의 책 카드에서 📝 메모를 남겨 보세요."
+              : "아직 외부 메모가 없어요.\n위에서 직접 적거나, 🤖 Claude 연결 후 Claude에게 메모를 부탁해 보세요."}
+          </p>
+        )
       ) : (
-        <div className="flex flex-col gap-3">
-          {visible.map((note) => {
-            const isExternal = note.source === "external";
-            const linkedIds = linkMap.get(note.id);
-            return (
-              <div key={note.id} className="bg-white dark:bg-[#242B24] rounded-2xl px-3 py-2.5 shadow-sm">
-                <p className="text-[10px] text-gray-400 dark:text-gray-500 truncate mb-1">
-                  {isExternal ? "📥" : "📖"} {noteOriginLabel(note, bookTitleById)}
-                </p>
-
-                {editingId === note.id ? (
-                  <div>
-                    <WikiTextarea
-                      value={editContent}
-                      onChange={setEditContent}
-                      notes={notes}
-                      bookTitleById={bookTitleById}
-                      excludeId={note.id}
-                      className="w-full text-sm bg-gray-50 dark:bg-[#1A1F1A] rounded-lg px-2 py-1.5 resize-none focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-200"
-                      rows={3}
-                    />
-                    <div className="flex justify-end gap-1 mt-2">
-                      <button
-                        onClick={() => setEditingId(null)}
-                        className="text-[10px] px-2 py-1 text-gray-400 hover:text-gray-600"
-                      >
-                        취소
-                      </button>
-                      <button
-                        onClick={handleEditSave}
-                        className="text-[10px] px-2 py-1 bg-[#3D5A3E] text-white rounded-lg"
-                      >
-                        저장
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <p
-                      onClick={() => setDetailId(note.id)}
-                      className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-words cursor-pointer"
-                    >
-                      <NoteText content={note.content} refIndex={refIndex} onOpen={setDetailId} />
-                    </p>
-                    <div className="flex items-center justify-between mt-2">
-                      <span className="text-[10px] text-gray-400 dark:text-gray-500">
-                        {formatNoteDate(note.created_at)}
-                      </span>
-                      <div className="flex gap-1 items-center">
-                        {deleteConfirmId === note.id ? (
-                          <>
-                            <span className="text-[10px] text-gray-500 dark:text-gray-400 mr-1">삭제할까요?</span>
-                            <button
-                              onClick={() => handleDelete(note.id)}
-                              className="text-[10px] px-2 py-0.5 rounded-lg bg-[#B85C4A] text-white hover:bg-[#A04A38] transition-colors"
-                            >
-                              삭제
-                            </button>
-                            <button
-                              onClick={() => setDeleteConfirmId(null)}
-                              className="text-[10px] px-2 py-0.5 rounded-lg text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-                            >
-                              취소
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              onClick={() => setPickerNoteId(note.id)}
-                              className="text-[10px] px-2 py-0.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
-                            >
-                              🔗 연결
-                            </button>
-                            {isExternal && (
-                              <>
-                                <button
-                                  onClick={() => {
-                                    setEditingId(note.id);
-                                    setEditContent(note.content);
-                                  }}
-                                  className="text-[10px] px-2 py-0.5 rounded-lg text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-                                >
-                                  수정
-                                </button>
-                                <button
-                                  onClick={() => setDeleteConfirmId(note.id)}
-                                  className="text-[10px] px-2 py-0.5 rounded-lg text-[#B85C4A] hover:bg-[#B85C4A]/10 transition-colors"
-                                >
-                                  삭제
-                                </button>
-                              </>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    <LinkedNotes
-                      linkedIds={linkedIds}
-                      noteById={noteById}
-                      bookTitleById={bookTitleById}
-                      onOpen={setDetailId}
-                    />
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <div className="flex flex-col gap-3">{visible.map((note) => renderCard(note))}</div>
       )}
 
       {detailId && (
@@ -317,6 +550,7 @@ export function NotesTab({ userId, books }: Props) {
           noteById={noteById}
           refIndex={refIndex}
           bookTitleById={bookTitleById}
+          tagIndex={tagIndex}
           onLink={setPickerNoteId}
           onClose={() => setDetailId(null)}
         />

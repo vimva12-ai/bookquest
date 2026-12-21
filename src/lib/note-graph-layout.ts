@@ -1,6 +1,7 @@
 // 이 파일이 하는 일: 노트 연결 지도(NoteGraphView)의 점·선 배치를 계산한다 (DOM 없음, 순수 함수)
 // - 점: 책(허브) · 책 메모 · 외부 메모
 // - 선: 메모 → 자기 책 (점선, "같은 책" 묶음) / 메모 ↔ 메모 (실선, note_links의 직접 연결)
+//        / 메모 ↔ 메모 (금색 점선, 같은 태그 — src/lib/tags.ts의 tagEdges, DB에 저장하지 않음)
 // d3-force를 화면에 그리기 전에 고정 횟수만큼 돌려 정적 배치를 만든다.
 // 초기 위치는 d3-force가 노드 순서로 정하므로(phyllotaxis) 같은 데이터면 항상 같은 모양이 나온다.
 
@@ -28,8 +29,10 @@ export interface GraphNode extends SimulationNodeDatum {
   y: number;
 }
 
+export type GraphEdgeKind = "member" | "link" | "tag";
+
 export interface GraphEdge {
-  kind: "member" | "link";
+  kind: GraphEdgeKind;
   a: GraphNode;
   b: GraphNode;
 }
@@ -41,7 +44,7 @@ export interface GraphLayout {
 }
 
 interface SimEdge extends SimulationLinkDatum<GraphNode> {
-  kind: "member" | "link";
+  kind: GraphEdgeKind;
 }
 
 const TICKS = 300;
@@ -59,19 +62,21 @@ export function bookNodeId(bookId: string): string {
 }
 
 /**
- * @param onlyLinked true면 직접 연결이 하나라도 있는 메모(와 그 책)만 그린다
+ * @param onlyLinked true면 직접 연결이나 같은 태그로 이어진 메모(와 그 책)만 그린다
  * @param bookLabelChars 책 점 아래에 붙는 이름의 글자 수 (화면 가장자리에서 잘리지 않게 경계에 반영)
+ * @param tagPairs 같은 태그로 이어진 메모 쌍 (선택)
  */
 export function buildNoteGraphLayout(
   notes: ReadingNote[],
   links: NoteLink[],
   onlyLinked: boolean,
-  bookLabelChars: (bookId: string) => number = () => 0
+  bookLabelChars: (bookId: string) => number = () => 0,
+  tagPairs: { a: string; b: string }[] = []
 ): GraphLayout {
   const linkedIds = new Set<string>();
-  for (const l of links) {
-    linkedIds.add(l.note_a);
-    linkedIds.add(l.note_b);
+  for (const l of [...links.map((x) => ({ a: x.note_a, b: x.note_b })), ...tagPairs]) {
+    linkedIds.add(l.a);
+    linkedIds.add(l.b);
   }
   const shown = onlyLinked ? notes.filter((n) => linkedIds.has(n.id)) : notes;
 
@@ -114,6 +119,9 @@ export function buildNoteGraphLayout(
       simEdges.push({ kind: "link", source: l.note_a, target: l.note_b });
     }
   }
+  for (const t of tagPairs) {
+    if (byId.has(t.a) && byId.has(t.b)) simEdges.push({ kind: "tag", source: t.a, target: t.b });
+  }
 
   if (nodes.length > 0) {
     forceSimulation<GraphNode>(nodes)
@@ -121,8 +129,8 @@ export function buildNoteGraphLayout(
         "link",
         forceLink<GraphNode, SimEdge>(simEdges)
           .id((d) => d.id)
-          .distance((e) => (e.kind === "member" ? 30 : 70))
-          .strength((e) => (e.kind === "member" ? 0.9 : 0.25))
+          .distance((e) => (e.kind === "member" ? 30 : e.kind === "link" ? 70 : 90))
+          .strength((e) => (e.kind === "member" ? 0.9 : e.kind === "link" ? 0.25 : 0.08))
       )
       .force("charge", forceManyBody<GraphNode>().strength((d) => (d.kind === "book" ? -160 : -35)))
       .force("collide", forceCollide<GraphNode>((d) => nodeRadius(d) + 3))

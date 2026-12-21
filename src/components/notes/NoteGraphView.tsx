@@ -1,6 +1,6 @@
 // 이 파일이 하는 일: 노트 탭 "🕸️ 연결 지도" — 메모와 연결을 그래프로 보여준다
 // - 책(회색 큰 점) 주위에 그 책의 메모(초록)가 점선으로 모이고, 외부 메모는 주황
-// - 직접 연결(note_links)은 진한 실선
+// - 직접 연결(note_links)은 진한 실선, 같은 태그로 이어진 메모는 금색 점선
 // - 한 손가락 끌기 = 이동, 두 손가락 = 확대/축소, 마우스 휠 = 확대/축소, 점 탭 = 선택
 // 배치 계산은 src/lib/note-graph-layout.ts (정적 배치 — 매 프레임 시뮬레이션하지 않음)
 "use client";
@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { buildNoteGraphLayout, nodeRadius, type GraphLayout, type GraphNode } from "@/lib/note-graph-layout";
 import { formatNoteDate, noteOriginLabel } from "@/lib/notes";
 import { plainNoteText } from "@/lib/wikilinks";
+import { tagEdges } from "@/lib/tags";
 import { NoteText } from "@/components/notes/NoteText";
 import type { NoteLink, ReadingNote } from "@/types/database";
 
@@ -68,12 +69,21 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
   const [view, setView] = useState<View>(IDENTITY);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  // 같은 태그로 이어진 메모 쌍 (직접 연결과 겹치는 쌍은 빼서 실선만 보이게)
+  const tagPairs = useMemo(
+    () => tagEdges(notes, (a, b) => linkMap.get(a)?.has(b) ?? false),
+    [notes, linkMap]
+  );
   const layout = useMemo(
     () =>
-      buildNoteGraphLayout(notes, links, onlyLinked, (bookId) =>
-        Math.min((bookTitleById.get(bookId) ?? "책").length, BOOK_LABEL_CHARS + 1)
+      buildNoteGraphLayout(
+        notes,
+        links,
+        onlyLinked,
+        (bookId) => Math.min((bookTitleById.get(bookId) ?? "책").length, BOOK_LABEL_CHARS + 1),
+        tagPairs
       ),
-    [notes, links, onlyLinked, bookTitleById]
+    [notes, links, onlyLinked, bookTitleById, tagPairs]
   );
   const nodeById = useMemo(() => new Map(layout.nodes.map((n) => [n.id, n])), [layout]);
   const selected = selectedId ? nodeById.get(selectedId) : undefined;
@@ -201,7 +211,11 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
     setSelectedId(null);
   }
 
-  const linkCount = links.length;
+  const linkCount = links.length + tagPairs.length;
+  // 선택한 메모와 금색 점선(같은 태그)으로 이어진 메모 수
+  const selectedTagCount = selected
+    ? tagPairs.filter((p) => p.a === selected.id || p.b === selected.id).length
+    : 0;
   const selectedNote = selected?.noteId ? noteById.get(selected.noteId) : undefined;
   const b = layout.bounds;
 
@@ -232,6 +246,11 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
           <span className="flex items-center gap-1">
             <span className="inline-block w-3 h-0.5 bg-[#3D5A3E] dark:bg-[#6BA368]" />연결
           </span>
+          {tagPairs.length > 0 && (
+            <span className="flex items-center gap-1">
+              <span className="inline-block w-3 border-t-2 border-dotted border-[#C4933F]" />태그
+            </span>
+          )}
         </div>
       </div>
 
@@ -271,6 +290,23 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
                     strokeDasharray="2 2"
                     className="stroke-gray-300 dark:stroke-gray-600"
                     opacity={neighborIds && !(neighborIds.has(e.a.id) && neighborIds.has(e.b.id)) ? 0.25 : 1}
+                  />
+                ))}
+              {/* 같은 태그 (금색 점선) */}
+              {layout.edges
+                .filter((e) => e.kind === "tag")
+                .map((e) => (
+                  <line
+                    key={`t-${e.a.id}-${e.b.id}`}
+                    x1={e.a.x}
+                    y1={e.a.y}
+                    x2={e.b.x}
+                    y2={e.b.y}
+                    strokeWidth={1.1}
+                    strokeDasharray="1.5 2.5"
+                    strokeLinecap="round"
+                    className="stroke-[#C4933F]"
+                    opacity={neighborIds && !(neighborIds.has(e.a.id) && neighborIds.has(e.b.id)) ? 0.15 : 0.85}
                   />
                 ))}
               {/* 직접 연결 (실선) */}
@@ -339,6 +375,7 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
               <div className="flex items-center justify-between mt-2">
                 <span className="text-[10px] text-gray-400 dark:text-gray-500">
                   {formatNoteDate(selectedNote.created_at)} · 연결 {linkMap.get(selectedNote.id)?.size ?? 0}개
+                  {selectedTagCount > 0 && ` · 같은 태그 ${selectedTagCount}개`}
                 </span>
                 <div className="flex gap-1">
                   <button

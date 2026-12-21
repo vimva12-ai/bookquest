@@ -1,5 +1,6 @@
-// 이 파일이 하는 일: 책별 메모 목록 모달 — 메모 추가/수정/삭제/공유 + 다른 메모와 연결(링크)
-// 입력창에서 [[ 를 치면 다른 메모를 [[링크]]로 넣고, 저장할 때 연결도 만든다. 본문을 누르면 메모 상세
+// 이 파일이 하는 일: 책별 메모 목록 모달 — 메모 추가/수정/삭제/공유 + 다른 메모와 연결(링크) + 태그
+// 입력창에서 [[ 를 치면(또는 "🔗 메모 잇기") 다른 메모를 [[링크]]로 넣고, 저장할 때 연결도 만든다. 본문을 누르면 메모 상세
+// 저장하면 AI가 태그를 자동으로 붙이고(useNoteGraph.autoTag), 같은 태그를 가진 메모를 카드 아래에 이어 보여 준다
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
@@ -10,7 +11,9 @@ import { LinkedNotes } from "@/components/notes/LinkedNotes";
 import { NoteDetailModal } from "@/components/notes/NoteDetailModal";
 import { NoteText } from "@/components/notes/NoteText";
 import { WikiTextarea } from "@/components/notes/WikiTextarea";
-import { linkWikiTargets } from "@/lib/notes";
+import { TagChips } from "@/components/notes/TagChips";
+import { friendlyNoteDate, linkWikiTargets } from "@/lib/notes";
+import { cleanTags, noteTags, tagRelated } from "@/lib/tags";
 import { plainNoteText } from "@/lib/wikilinks";
 import type { Book, ReadingNote } from "@/types/database";
 
@@ -37,6 +40,14 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     return map;
   }, [books, book.id, book.title]);
   const pickerMemo = pickerMemoId ? graph.noteById.get(pickerMemoId) : undefined;
+  // 메모별 "같은 태그 메모" — 그래프가 바뀔 때만 계산
+  const tagRelatedById = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof tagRelated>>();
+    for (const n of graph.notes) {
+      if (n.book_id === book.id) m.set(n.id, tagRelated(n, graph.tagIndex, graph.noteById, graph.linkMap.get(n.id), 5));
+    }
+    return m;
+  }, [graph.notes, graph.tagIndex, graph.noteById, graph.linkMap, book.id]);
 
   // 입력 상태
   const [content, setContent] = useState("");
@@ -49,6 +60,8 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
   const [editContent, setEditContent] = useState("");
   const [editPage, setEditPage] = useState<string>("");
   const [editIsPublic, setEditIsPublic] = useState(false);
+  const [editTags, setEditTags] = useState("");
+  const [editTagsStart, setEditTagsStart] = useState(""); // 수정 시작 때의 태그 (건드렸는지 비교용)
 
   // 삭제 확인
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -83,7 +96,7 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     setSaving(true);
 
     const text = content.trim();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("reading_notes")
       .insert({
         user_id: userId,
@@ -94,10 +107,13 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
       })
       .select("id")
       .single();
-    if (data) {
-      const failed = await linkWikiTargets(supabase, userId, data.id, text, graph.refIndex, graph.linkMap);
-      if (failed) setShareToast("[[링크]] 일부를 연결하지 못했어요");
+    if (error || !data) {
+      setSaving(false);
+      setShareToast("메모를 저장하지 못했어요. 잠시 뒤 다시 눌러 주세요");
+      return;
     }
+    const failed = await linkWikiTargets(supabase, userId, data.id, text, graph.refIndex, graph.linkMap);
+    if (failed) setShareToast("[[링크]] 일부를 연결하지 못했어요");
 
     setContent("");
     setPage("");
@@ -106,6 +122,7 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     await fetchMemos();
     await graph.reload();
     onMemoCountChange?.();
+    void graph.autoTag([data.id]); // 태그는 뒤에서 (몇 초) — 끝나면 graph가 다시 불러와 화면에 나타난다
   }
 
   async function handleDelete(id: string) {
@@ -121,23 +138,44 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     setEditContent(memo.content);
     setEditPage(memo.page?.toString() || "");
     setEditIsPublic(memo.is_public);
+    const startTags = (liveNote(memo).tags ?? []).join(" ");
+    setEditTags(startTags);
+    setEditTagsStart(startTags);
+  }
+
+  // 목록(memos)은 이 책 것만 따로 불러오므로, 태그처럼 나중에 바뀌는 값은 전체 그래프 쪽 최신값을 쓴다
+  function liveNote(memo: ReadingNote): ReadingNote {
+    return graph.noteById.get(memo.id) ?? memo;
   }
 
   async function handleEditSave() {
     if (!editingId || !editContent.trim()) return;
     const text = editContent.trim();
+    const original = memos.find((m) => m.id === editingId);
+    const liveTags = original ? liveNote(original).tags : undefined;
+    // 태그 칸 마이그레이션 전이면(undefined) 보내지 않고, 태그 입력을 건드리지 않았으면 그대로 둔다
+    // (수정 중에 AI 태그가 도착해도 지우지 않게 "수정 시작 때 값"과 비교. 아직 NULL이면 AI가 채우도록 NULL 유지)
+    const tagsChanged = liveTags !== undefined && editTags.trim().replace(/\s+/g, " ") !== editTagsStart;
+    // 나만 → 공개로 바꾸는데 태그를 직접 정하지 않았으면, 비공개 메모의 태그를 후보로 만든 AI 태그가
+    // 함께 공개되지 않게 비우고 공개 후보로 다시 만든다 (공개 메모 행은 누구나 읽을 수 있음)
+    const retagForPublic = liveTags !== undefined && !tagsChanged && editIsPublic && original?.is_public === false;
     const { error } = await supabase.from("reading_notes").update({
       content: text,
       page: editPage ? parseInt(editPage) : null,
       is_public: editIsPublic,
+      ...(tagsChanged ? { tags: cleanTags(editTags.split(/[\s,#]+/)) } : retagForPublic ? { tags: null } : {}),
     }).eq("id", editingId);
-    if (!error) {
-      const failed = await linkWikiTargets(supabase, userId, editingId, text, graph.refIndex, graph.linkMap);
-      if (failed) setShareToast("[[링크]] 일부를 연결하지 못했어요");
+    if (error) {
+      setShareToast("수정하지 못했어요");
+      return;
     }
+    const failed = await linkWikiTargets(supabase, userId, editingId, text, graph.refIndex, graph.linkMap);
+    if (failed) setShareToast("[[링크]] 일부를 연결하지 못했어요");
+    const savedId = editingId;
     setEditingId(null);
     await fetchMemos();
     await graph.reload();
+    if (retagForPublic) void graph.autoTag([savedId], true);
   }
 
   async function handleToggleLink(targetId: string, currentlyLinked: boolean) {
@@ -171,10 +209,9 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     }
   }
 
-  function formatDate(isoStr: string) {
-    const d = new Date(isoStr);
-    return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  }
+  const pageInputCls =
+    "w-20 min-h-9 text-sm bg-gray-50 dark:bg-[#1A1F1A] border border-gray-200 dark:border-gray-700 rounded-lg px-2 focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-700 dark:text-gray-200 placeholder:text-gray-500 dark:placeholder:text-gray-400";
+  const actionCls = "min-h-9 px-2.5 rounded-lg text-[13px] font-medium transition-colors";
 
   return (
     <div
@@ -182,87 +219,98 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md max-h-[85vh] bg-white dark:bg-[#242B24] rounded-t-2xl sm:rounded-2xl shadow-xl flex flex-col"
+        className="w-full sm:max-w-md max-h-[90dvh] bg-white dark:bg-[#242B24] rounded-t-3xl sm:rounded-2xl shadow-xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 헤더 */}
-        <div className="flex items-center justify-between px-4 pt-4 pb-2 border-b border-gray-100 dark:border-gray-800">
+        {/* 헤더 — 책 제목이 주인공 */}
+        <div className="flex items-start justify-between px-5 pt-5 pb-3">
           <div className="min-w-0">
-            <h2 className="font-bold text-gray-800 dark:text-gray-100 text-sm">📝 독서 메모</h2>
-            <p className="text-xs text-gray-400 dark:text-gray-500 truncate">{book.title}</p>
+            <h2 className="font-bold text-gray-900 dark:text-gray-50 text-lg leading-snug truncate">{book.title}</h2>
+            <p className="text-[13px] text-gray-500 dark:text-gray-400 mt-0.5">
+              📝 독서 메모 {loading ? "" : `${memos.length}개`}
+            </p>
           </div>
           <button
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-lg flex-shrink-0 ml-2"
+            aria-label="닫기"
+            className="w-9 h-9 -mr-2 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 dark:hover:bg-white/10 dark:text-gray-400 text-lg flex-shrink-0 ml-2"
           >
             ✕
           </button>
         </div>
 
         {/* 메모 입력 */}
-        <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+        <div className="px-5 pb-4 border-b border-gray-100 dark:border-gray-800">
           <WikiTextarea
             value={content}
             onChange={setContent}
             notes={graph.notes}
             bookTitleById={bookTitleById}
-            placeholder="이 책에 대한 생각을 적어보세요... ([[ 로 다른 메모 연결)"
-            className="w-full text-sm bg-gray-50 dark:bg-[#1A1F1A] rounded-xl px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-200 placeholder:text-gray-300 dark:placeholder:text-gray-600"
+            placeholder="기억하고 싶은 문장이나 내 생각을 남겨 보세요"
+            className="w-full text-base leading-6 bg-gray-50 dark:bg-[#1A1F1A] border border-gray-200 dark:border-gray-700 rounded-xl p-3 resize-none focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-100 placeholder:text-gray-500 dark:placeholder:text-gray-400"
             rows={3}
+            toolbar={{
+              start: (
+                <>
+                  {/* 쪽수 (선택) */}
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={page}
+                    onChange={(e) => setPage(e.target.value)}
+                    placeholder="쪽수"
+                    aria-label="쪽수 (선택)"
+                    min={1}
+                    max={book.total_pages}
+                    className={pageInputCls}
+                  />
+                  {/* 공개 여부 */}
+                  <button
+                    type="button"
+                    onClick={() => setIsPublic(!isPublic)}
+                    className={`min-h-9 px-2.5 rounded-lg text-xs font-medium transition-colors ${
+                      isPublic
+                        ? "bg-[#5B8C5A]/15 text-[#3D5A3E] dark:bg-[#5B8C5A]/20 dark:text-[#6BA368]"
+                        : "bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300"
+                    }`}
+                  >
+                    {isPublic ? "🌍 공개" : "🔒 나만"}
+                  </button>
+                </>
+              ),
+              end: (
+                <button
+                  onClick={handleAdd}
+                  disabled={!content.trim() || saving}
+                  className="flex-shrink-0 min-h-9 px-4 bg-[#3D5A3E] hover:bg-[#2D4A2E] disabled:opacity-40 text-white text-sm font-semibold rounded-xl transition-colors"
+                >
+                  {saving ? "저장 중…" : "저장"}
+                </button>
+              ),
+            }}
           />
-          <div className="flex items-center justify-between mt-2">
-            <div className="flex items-center gap-2">
-              {/* 페이지 번호 (선택) */}
-              <input
-                type="number"
-                value={page}
-                onChange={(e) => setPage(e.target.value)}
-                placeholder="p."
-                min={1}
-                max={book.total_pages}
-                className="w-16 text-xs bg-gray-50 dark:bg-[#1A1F1A] rounded-lg px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-600 dark:text-gray-400 placeholder:text-gray-300 dark:placeholder:text-gray-600"
-              />
-              {/* 공개 여부 */}
-              <button
-                type="button"
-                onClick={() => setIsPublic(!isPublic)}
-                className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-full transition-colors ${
-                  isPublic
-                    ? "bg-[#5B8C5A]/15 text-[#3D5A3E] dark:bg-[#5B8C5A]/20 dark:text-[#6BA368]"
-                    : "bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500"
-                }`}
-              >
-                {isPublic ? "🌍 공개" : "🔒 나만"}
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] text-gray-300 dark:text-gray-600">
-                {content.length}자
-              </span>
-              <button
-                onClick={handleAdd}
-                disabled={!content.trim() || saving}
-                className="px-3 py-1.5 bg-[#3D5A3E] hover:bg-[#2D4A2E] disabled:opacity-40 text-white text-xs font-medium rounded-xl transition-colors"
-              >
-                {saving ? "저장 중..." : "저장"}
-              </button>
-            </div>
-          </div>
+          <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+            저장하면 🏷 태그가 자동으로 붙고, 같은 태그의 메모와 이어져요
+          </p>
         </div>
 
         {/* 메모 목록 */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 scrollbar-hide">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 scrollbar-hide">
           {loading ? (
-            <p className="text-xs text-gray-400 text-center py-6">불러오는 중...</p>
+            <p className="text-sm text-gray-500 text-center py-6">불러오는 중…</p>
           ) : memos.length === 0 ? (
-            <p className="text-xs text-gray-400 text-center py-6">아직 메모가 없습니다</p>
+            <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6 leading-relaxed">
+              아직 메모가 없어요.
+              <br />
+              밑줄 긋고 싶은 문장부터 적어 보세요.
+            </p>
           ) : (
-            <div className="flex flex-col gap-3">
-              {memos.map((memo) => (
-                <div
-                  key={memo.id}
-                  className="bg-gray-50 dark:bg-[#1A1F1A] rounded-xl px-3 py-2.5"
-                >
+            <div className="flex flex-col divide-y divide-gray-100 dark:divide-gray-800">
+              {memos.map((memo) => {
+                const live = liveNote(memo);
+                const linkedIds = graph.linkMap.get(memo.id);
+                return (
+                <div key={memo.id} className="py-4 first:pt-0 last:pb-0">
                   {editingId === memo.id ? (
                     /* 수정 모드 */
                     <div>
@@ -272,123 +320,139 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
                         notes={graph.notes}
                         bookTitleById={bookTitleById}
                         excludeId={memo.id}
-                        className="w-full text-sm bg-white dark:bg-[#242B24] rounded-lg px-2 py-1.5 resize-none focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-200"
-                        rows={3}
+                        className="w-full text-base leading-6 bg-gray-50 dark:bg-[#1A1F1A] border border-gray-200 dark:border-gray-700 rounded-xl p-3 resize-none focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-100"
+                        rows={4}
+                        toolbar={{
+                          start: (
+                            <>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                value={editPage}
+                                onChange={(e) => setEditPage(e.target.value)}
+                                placeholder="쪽수"
+                                aria-label="쪽수 (선택)"
+                                min={1}
+                                max={book.total_pages}
+                                className={pageInputCls}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setEditIsPublic(!editIsPublic)}
+                                className={`min-h-9 px-2.5 rounded-lg text-xs font-medium ${
+                                  editIsPublic
+                                    ? "bg-[#5B8C5A]/15 text-[#3D5A3E] dark:text-[#6BA368]"
+                                    : "bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300"
+                                }`}
+                              >
+                                {editIsPublic ? "🌍 공개" : "🔒 나만"}
+                              </button>
+                            </>
+                          ),
+                        }}
                       />
-                      <div className="flex items-center justify-between mt-2">
-                        <div className="flex items-center gap-2">
+                      {live.tags !== undefined && (
+                        <label className="mt-2 flex items-center gap-2">
+                          <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">🏷 태그</span>
                           <input
-                            type="number"
-                            value={editPage}
-                            onChange={(e) => setEditPage(e.target.value)}
-                            placeholder="p."
-                            min={1}
-                            max={book.total_pages}
-                            className="w-16 text-xs bg-white dark:bg-[#242B24] rounded-lg px-2 py-1 focus:outline-none text-gray-600 dark:text-gray-400"
+                            value={editTags}
+                            onChange={(e) => setEditTags(e.target.value)}
+                            placeholder="띄어쓰기로 구분 (예: 성장 자아)"
+                            className="flex-1 min-w-0 min-h-9 text-sm bg-gray-50 dark:bg-[#1A1F1A] border border-gray-200 dark:border-gray-700 rounded-lg px-2.5 focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-700 dark:text-gray-200 placeholder:text-gray-500 dark:placeholder:text-gray-400"
                           />
-                          <button
-                            type="button"
-                            onClick={() => setEditIsPublic(!editIsPublic)}
-                            className={`text-[10px] px-2 py-1 rounded-full ${
-                              editIsPublic
-                                ? "bg-[#5B8C5A]/15 text-[#3D5A3E] dark:text-[#6BA368]"
-                                : "bg-gray-200 dark:bg-gray-700 text-gray-400"
-                            }`}
-                          >
-                            {editIsPublic ? "🌍 공개" : "🔒 나만"}
-                          </button>
-                          <span className="text-[10px] text-gray-300 dark:text-gray-600">
-                            {editContent.length}자
-                          </span>
-                        </div>
-                        <div className="flex gap-1">
-                          <button
-                            onClick={() => setEditingId(null)}
-                            className="text-[10px] px-2 py-1 text-gray-400 hover:text-gray-600"
-                          >
-                            취소
-                          </button>
-                          <button
-                            onClick={handleEditSave}
-                            className="text-[10px] px-2 py-1 bg-[#3D5A3E] text-white rounded-lg"
-                          >
-                            저장
-                          </button>
-                        </div>
+                        </label>
+                      )}
+                      <div className="flex justify-end gap-1.5 mt-2">
+                        <button
+                          onClick={() => setEditingId(null)}
+                          className={`${actionCls} text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10`}
+                        >
+                          취소
+                        </button>
+                        <button
+                          onClick={handleEditSave}
+                          className={`${actionCls} px-4 bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white`}
+                        >
+                          저장
+                        </button>
                       </div>
                     </div>
                   ) : (
                     /* 읽기 모드 */
                     <div>
+                      <div className="flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
+                        <span>
+                          {memo.page ? <b className="font-semibold text-[#3D5A3E] dark:text-[#6BA368]">p.{memo.page}</b> : null}
+                          {memo.page ? " · " : ""}
+                          {friendlyNoteDate(memo.created_at)}
+                        </span>
+                        <span>{memo.is_public ? "🌍 공개" : "🔒 나만"}</span>
+                      </div>
                       <p
                         onClick={() => setDetailId(memo.id)}
-                        className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-words cursor-pointer"
+                        className="mt-1.5 text-[15px] leading-7 text-gray-800 dark:text-gray-100 whitespace-pre-wrap break-words cursor-pointer"
                       >
                         <NoteText content={memo.content} refIndex={graph.refIndex} onOpen={setDetailId} />
                       </p>
-                      <div className="flex items-center justify-between mt-2">
-                        <div className="flex items-center gap-2 text-[10px] text-gray-400 dark:text-gray-500">
-                          {memo.page && <span>p.{memo.page}</span>}
-                          <span>{formatDate(memo.created_at)}</span>
-                          <span>{memo.is_public ? "🌍" : "🔒"}</span>
-                        </div>
-                        <div className="flex gap-1 items-center">
-                          {deleteConfirmId === memo.id ? (
-                            <>
-                              <span className="text-[10px] text-gray-500 dark:text-gray-400 mr-1">삭제할까요?</span>
-                              <button
-                                onClick={() => handleDelete(memo.id)}
-                                className="text-[10px] px-2 py-0.5 rounded-lg bg-[#B85C4A] text-white hover:bg-[#A04A38] transition-colors"
-                              >
-                                삭제
-                              </button>
-                              <button
-                                onClick={() => setDeleteConfirmId(null)}
-                                className="text-[10px] px-2 py-0.5 rounded-lg text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-                              >
-                                취소
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                onClick={() => setPickerMemoId(memo.id)}
-                                className="text-[10px] px-2 py-0.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
-                              >
-                                🔗 연결
-                              </button>
-                              <button
-                                onClick={() => handleShare(memo)}
-                                className="text-[10px] px-2 py-0.5 rounded-lg text-[#4A7A8A] hover:bg-[#4A7A8A]/10 transition-colors"
-                              >
-                                공유
-                              </button>
-                              <button
-                                onClick={() => startEdit(memo)}
-                                className="text-[10px] px-2 py-0.5 rounded-lg text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-                              >
-                                수정
-                              </button>
-                              <button
-                                onClick={() => setDeleteConfirmId(memo.id)}
-                                className="text-[10px] px-2 py-0.5 rounded-lg text-[#B85C4A] hover:bg-[#B85C4A]/10 transition-colors"
-                              >
-                                삭제
-                              </button>
-                            </>
-                          )}
-                        </div>
+                      <TagChips tags={noteTags(live)} pending={graph.taggingIds.has(memo.id)} className="mt-2" />
+                      <div className="flex items-center gap-1 mt-2 -ml-2.5">
+                        {deleteConfirmId === memo.id ? (
+                          <>
+                            <span className="text-[13px] text-gray-600 dark:text-gray-300 ml-2.5 mr-1">이 메모를 삭제할까요?</span>
+                            <button
+                              onClick={() => handleDelete(memo.id)}
+                              className={`${actionCls} bg-[#B85C4A] text-white hover:bg-[#A04A38]`}
+                            >
+                              삭제
+                            </button>
+                            <button
+                              onClick={() => setDeleteConfirmId(null)}
+                              className={`${actionCls} text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10`}
+                            >
+                              취소
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => setPickerMemoId(memo.id)}
+                              className={`${actionCls} text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10`}
+                            >
+                              🔗 연결
+                            </button>
+                            <button
+                              onClick={() => handleShare(memo)}
+                              className={`${actionCls} text-[#4A7A8A] dark:text-[#7FB0BF] hover:bg-[#4A7A8A]/10`}
+                            >
+                              공유
+                            </button>
+                            <button
+                              onClick={() => startEdit(memo)}
+                              className={`${actionCls} text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10`}
+                            >
+                              수정
+                            </button>
+                            <button
+                              onClick={() => setDeleteConfirmId(memo.id)}
+                              className={`${actionCls} ml-auto text-[#B85C4A]/80 dark:text-[#C97060]/80 hover:bg-[#B85C4A]/10`}
+                            >
+                              삭제
+                            </button>
+                          </>
+                        )}
                       </div>
                       <LinkedNotes
-                        linkedIds={graph.linkMap.get(memo.id)}
+                        linkedIds={linkedIds}
                         noteById={graph.noteById}
                         bookTitleById={bookTitleById}
                         onOpen={setDetailId}
+                        tagRelated={tagRelatedById.get(memo.id)}
                       />
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -403,6 +467,7 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
             noteById={graph.noteById}
             refIndex={graph.refIndex}
             bookTitleById={bookTitleById}
+            tagIndex={graph.tagIndex}
             onLink={setPickerMemoId}
             onClose={() => setDetailId(null)}
           />

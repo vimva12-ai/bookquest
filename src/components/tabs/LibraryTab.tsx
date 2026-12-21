@@ -2,9 +2,10 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import type { Book, Genre, CommunityBookInfo, ReadingLog } from "@/types/database";
+import type { Book, Genre, CommunityBookInfo, ReadingLog, ReadingNote } from "@/types/database";
 import { GENRE_INFO } from "@/lib/game/stats";
 import { toLocalDateStr } from "@/lib/date";
+import { plainNoteText } from "@/lib/wikilinks";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   EXP_PER_PAGE,
@@ -332,9 +333,13 @@ function BookCard({
   onMemo,
   onSetTargetDate,
   onEditBook,
+  memoCount,
+  latestMemo,
 }: {
   book: Book;
   todayPagesRead: number;
+  memoCount: number;
+  latestMemo?: ReadingNote;
   onRecordPage: (book: Book) => void;
   onDeleteBook: (book: Book) => void;
   onMemo: (book: Book) => void;
@@ -346,16 +351,38 @@ function BookCard({
   const isComplete = book.status === "complete";
   const dailyTarget = calcDailyTarget(book);
 
+  // 오늘 목표 문구 (목표일이 있을 때만)
+  const targetText = !dailyTarget
+    ? null
+    : dailyTarget.daysLeft < 0
+    ? `⚠️ 목표일 초과 — 하루 ${dailyTarget.pagesPerDay < 0 ? "??" : dailyTarget.pagesPerDay}p`
+    : dailyTarget.daysLeft === 0
+    ? todayPagesRead >= dailyTarget.pagesPerDay
+      ? `✅ 오늘 마감 · 목표 달성! (${todayPagesRead}/${dailyTarget.pagesPerDay}p)`
+      : `📅 오늘 마감 · 하루 ${dailyTarget.pagesPerDay}p`
+    : todayPagesRead >= dailyTarget.pagesPerDay
+    ? `✅ 오늘 목표 달성! (${todayPagesRead}/${dailyTarget.pagesPerDay}p)`
+    : todayPagesRead > 0
+    ? `🎯 ${dailyTarget.daysLeft}일 남음 · 하루 ${dailyTarget.pagesPerDay}p (오늘 ${todayPagesRead}p 완료)`
+    : `🎯 ${dailyTarget.daysLeft}일 남음 · 하루 ${dailyTarget.pagesPerDay}p`;
+  const targetColor = !dailyTarget
+    ? ""
+    : dailyTarget.daysLeft < 0
+    ? "text-red-500 dark:text-red-400"
+    : todayPagesRead >= dailyTarget.pagesPerDay
+    ? "text-[#3D5A3E] dark:text-[#6BA368]"
+    : dailyTarget.daysLeft <= 3
+    ? "text-amber-600 dark:text-amber-400"
+    : "text-[#5B8C5A] dark:text-[#6BA368]";
+
   return (
     <div
-      className={`bg-white dark:bg-[#242B24] rounded-2xl p-4 shadow-sm border transition-all ${
-        isComplete
-          ? "border-gray-100 dark:border-gray-800 opacity-55"
-          : "border-gray-100 dark:border-gray-800"
+      className={`bg-white dark:bg-[#242B24] rounded-2xl p-4 shadow-sm border border-gray-100 dark:border-gray-800 transition-all ${
+        isComplete ? "opacity-60" : ""
       }`}
     >
+      {/* 윗줄: 표지 · 제목/저자/장르 · 기록 버튼 */}
       <div className="flex items-start gap-3">
-        {/* 표지 이미지 또는 장르 아이콘 */}
         {book.cover_url ? (
           <img
             src={book.cover_url}
@@ -372,114 +399,101 @@ function BookCard({
         )}
 
         <div className="flex-1 min-w-0">
-          {/* 제목·저자 */}
-          <h3 className="font-semibold text-gray-800 dark:text-gray-100 text-sm truncate">
+          <h3 className="font-semibold text-gray-800 dark:text-gray-100 text-[15px] leading-snug truncate">
             {book.title}
           </h3>
-          <p className="text-xs text-gray-400 dark:text-gray-500 mb-1">
+          <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
             {book.author}
-            {book.publisher && (
-              <span className="ml-1 opacity-70">· {book.publisher}</span>
-            )}
+            {book.publisher && <span className="ml-1 opacity-80">· {book.publisher}</span>}
           </p>
-
-          {/* 장르 태그 */}
           <span
-            className="inline-block text-[10px] px-2 py-0.5 rounded-full font-medium text-white mb-2"
+            className="inline-block text-[10px] px-2 py-0.5 rounded-full font-medium text-white mt-1.5"
             style={{ backgroundColor: info.color }}
           >
             {info.label} · {info.stat}
           </span>
-
-          {/* 진행 바 */}
-          <div className="flex items-center gap-2">
-            <div className="flex-1 h-1.5 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all"
-                style={{
-                  width: `${progress}%`,
-                  backgroundColor: isComplete ? "#9E9E9E" : info.color,
-                }}
-              />
-            </div>
-            <span className="text-[10px] text-gray-400 dark:text-gray-500 whitespace-nowrap">
-              {book.read_pages} / {book.total_pages}p ({Math.round(progress)}%)
-            </span>
-          </div>
-
-          {/* 하루 목표 페이지 + 오늘 달성 여부 */}
-          {dailyTarget && (
-            <p className={`text-[10px] mt-1 font-medium ${
-              dailyTarget.daysLeft < 0
-                ? "text-red-500 dark:text-red-400"
-                : todayPagesRead >= dailyTarget.pagesPerDay
-                ? "text-[#3D5A3E] dark:text-[#6BA368]"
-                : dailyTarget.daysLeft <= 3
-                ? "text-amber-500 dark:text-amber-400"
-                : "text-[#5B8C5A] dark:text-[#6BA368]"
-            }`}>
-              {dailyTarget.daysLeft < 0
-                ? `⚠️ 목표일 초과 — 하루 ${dailyTarget.pagesPerDay < 0 ? "??" : dailyTarget.pagesPerDay}p`
-                : dailyTarget.daysLeft === 0
-                ? todayPagesRead >= dailyTarget.pagesPerDay
-                  ? `✅ 오늘 마감 · 목표 달성! (${todayPagesRead}/${dailyTarget.pagesPerDay}p)`
-                  : `📅 오늘 마감 · 하루 ${dailyTarget.pagesPerDay}p`
-                : todayPagesRead >= dailyTarget.pagesPerDay
-                ? `✅ 오늘 목표 달성! (${todayPagesRead}/${dailyTarget.pagesPerDay}p)`
-                : todayPagesRead > 0
-                ? `🎯 ${dailyTarget.daysLeft}일 남음 · 하루 ${dailyTarget.pagesPerDay}p (오늘 ${todayPagesRead}p 완료)`
-                : `🎯 ${dailyTarget.daysLeft}일 남음 · 하루 ${dailyTarget.pagesPerDay}p`}
-            </p>
-          )}
         </div>
 
-        {/* 오른쪽 액션 영역 */}
-        <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
-          {!isComplete && book.status === "reading" && (
-            <button
-              onClick={() => onRecordPage(book)}
-              className="px-3 py-1.5 bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white text-xs font-medium rounded-xl transition-colors"
-            >
-              기록
-            </button>
-          )}
-          {isComplete && (
-            <span className="text-[10px] text-gray-400 dark:text-gray-500 font-medium">
-              완독 ✓
+        {!isComplete && book.status === "reading" && (
+          <button
+            onClick={() => onRecordPage(book)}
+            className="flex-shrink-0 px-3.5 py-2 bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white text-xs font-semibold rounded-xl transition-colors"
+          >
+            기록
+          </button>
+        )}
+        {isComplete && (
+          <span className="flex-shrink-0 text-xs text-gray-500 dark:text-gray-400 font-medium">완독 ✓</span>
+        )}
+      </div>
+
+      {/* 진행 바 — 카드 폭 전체 */}
+      <div className="flex items-center gap-2 mt-3">
+        <div className="flex-1 h-2 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
+          <div
+            className="h-full rounded-full transition-all"
+            style={{ width: `${progress}%`, backgroundColor: isComplete ? "#9E9E9E" : info.color }}
+          />
+        </div>
+        <span className="text-[11px] text-gray-500 dark:text-gray-400 whitespace-nowrap tabular-nums">
+          {book.read_pages} / {book.total_pages}p · {Math.round(progress)}%
+        </span>
+      </div>
+      {targetText && <p className={`text-[11px] mt-1 font-medium ${targetColor}`}>{targetText}</p>}
+
+      {/* 메모 영역 — 메모 개수 + 최근 메모 한 줄. 누르면 메모 창 (예전엔 작은 "메모" 글자뿐이었다) */}
+      <button
+        onClick={() => onMemo(book)}
+        className="mt-3 w-full min-h-11 text-left rounded-xl bg-[#3D5A3E]/[0.06] dark:bg-[#6BA368]/10 hover:bg-[#3D5A3E]/10 dark:hover:bg-[#6BA368]/15 px-3 py-2 transition-colors"
+      >
+        {memoCount > 0 && latestMemo ? (
+          <>
+            <span className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-[#3D5A3E] dark:text-[#6BA368]">📝 메모 {memoCount}개</span>
+              <span className="text-xs text-[#5B8C5A] dark:text-[#6BA368]">열기 ›</span>
             </span>
-          )}
-          <div className="flex items-center gap-2">
-            {!isComplete && (
-              <button
-                onClick={() => onSetTargetDate(book)}
-                className={`text-[10px] transition-colors ${
-                  book.target_date
-                    ? "text-[#5B8C5A] dark:text-[#6BA368] hover:text-[#3D5A3E]"
-                    : "text-[#A3AEA3] dark:text-[#556655] hover:text-[#5B8C5A] dark:hover:text-[#6BA368]"
-                }`}
-              >
-                {book.target_date ? "목표일 ✓" : "목표일"}
-              </button>
-            )}
-            <button
-              onClick={() => onMemo(book)}
-              className="text-[10px] text-[#4A7A8A] dark:text-[#6BA3A3] hover:text-[#3A6A7A] transition-colors"
-            >
-              메모
-            </button>
-            <button
-              onClick={() => onEditBook(book)}
-              className="text-[10px] text-[#A3AEA3] dark:text-[#556655] hover:text-[#5B8C5A] dark:hover:text-[#6BA368] transition-colors"
-            >
-              수정
-            </button>
-            <button
-              onClick={() => onDeleteBook(book)}
-              className="text-[10px] text-[#A3AEA3] dark:text-[#556655] hover:text-[#B85C4A] dark:hover:text-[#C97060] transition-colors"
-            >
-              삭제
-            </button>
-          </div>
+            <span className="block text-[13px] leading-5 text-gray-600 dark:text-gray-300 truncate mt-0.5">
+              {latestMemo.page ? <span className="text-gray-500 dark:text-gray-400">p.{latestMemo.page} · </span> : null}
+              {plainNoteText(latestMemo.content)}
+            </span>
+          </>
+        ) : (
+          <span className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-[#3D5A3E] dark:text-[#6BA368]">＋ 첫 메모 남기기</span>
+            <span className="text-xs text-gray-500 dark:text-gray-400">기억하고 싶은 문장·생각</span>
+          </span>
+        )}
+      </button>
+
+      {/* 아랫줄: 목표일 · 수정 · 삭제 */}
+      <div className="flex items-center justify-between mt-1.5 -mb-1">
+        {!isComplete ? (
+          <button
+            onClick={() => onSetTargetDate(book)}
+            className={`text-xs py-1.5 transition-colors ${
+              book.target_date
+                ? "text-[#5B8C5A] dark:text-[#6BA368] hover:text-[#3D5A3E]"
+                : "text-gray-500 dark:text-gray-400 hover:text-[#5B8C5A] dark:hover:text-[#6BA368]"
+            }`}
+          >
+            {book.target_date ? `📅 목표일 ${book.target_date.slice(5).replace("-", "/")}` : "📅 목표일 정하기"}
+          </button>
+        ) : (
+          <span />
+        )}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => onEditBook(book)}
+            className="text-xs py-1.5 text-gray-500 dark:text-gray-400 hover:text-[#5B8C5A] dark:hover:text-[#6BA368] transition-colors"
+          >
+            수정
+          </button>
+          <button
+            onClick={() => onDeleteBook(book)}
+            className="text-xs py-1.5 text-[#B85C4A]/80 dark:text-[#C97060]/80 hover:text-[#B85C4A] dark:hover:text-[#C97060] transition-colors"
+          >
+            삭제
+          </button>
         </div>
       </div>
     </div>
@@ -1371,11 +1385,12 @@ interface Props {
   onBooksChange: () => void;
   onStatChange: (expDelta: number, goldDelta: number, streakDelta: number) => void;
   onMemoChange?: () => void;
+  bookNotes?: ReadingNote[]; // 책 메모 (AppShell.notes) — 카드의 메모 개수·최근 메모 표시용
 }
 
 type FilterType = "all" | "reading" | "complete" | "wishlist";
 
-export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, onMemoChange }: Props) {
+export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, onMemoChange, bookNotes }: Props) {
   const supabase = getSupabaseBrowserClient();
   const [filter, setFilter] = useState<FilterType>("all");
   const [recordingBook, setRecordingBook] = useState<Book | null>(null);
@@ -1401,6 +1416,18 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
     if (log.book_id) {
       const prev = lastReadByBook.get(log.book_id);
       if (!prev || log.created_at > prev) lastReadByBook.set(log.book_id, log.created_at);
+    }
+  }
+
+  // 책별 메모 개수 + 가장 최근 메모
+  const memoStatsByBook = new Map<string, { count: number; latest: ReadingNote }>();
+  for (const n of bookNotes ?? []) {
+    if (!n.book_id) continue;
+    const cur = memoStatsByBook.get(n.book_id);
+    if (!cur) memoStatsByBook.set(n.book_id, { count: 1, latest: n });
+    else {
+      cur.count++;
+      if (n.created_at > cur.latest.created_at) cur.latest = n;
     }
   }
 
@@ -1585,16 +1612,29 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 필터 탭 + 추가 버튼 */}
-      <div className="flex items-center gap-1.5 pb-1">
+      {/* 서재 제목 + 책 추가 */}
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <h2 className="text-lg font-bold text-gray-800 dark:text-gray-100">
+          📚 내 서재 <span className="text-sm font-medium text-gray-500 dark:text-gray-400">{books.length}권</span>
+        </h2>
+        <button
+          onClick={() => setAddBookOpen(true)}
+          className="px-3.5 py-2 rounded-xl bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white text-sm font-medium shadow-sm transition-colors"
+        >
+          ＋ 책 추가
+        </button>
+      </div>
+
+      {/* 필터 탭 */}
+      <div className="flex items-center gap-1.5 -mt-1">
         {(["all", "reading", "complete", "wishlist"] as FilterType[]).map((f) => (
           <button
             key={f}
             onClick={() => setFilter(f)}
-            className={`flex-1 min-w-0 py-1.5 rounded-full text-xs font-medium transition-colors ${
+            className={`flex-1 min-w-0 py-2 rounded-full text-xs font-medium transition-colors ${
               filter === f
                 ? "bg-[#3D5A3E] text-white"
-                : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400 border border-gray-300 dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-700"
+                : "bg-white dark:bg-[#242B24] text-gray-600 dark:text-gray-300 border border-[#E3DED5] dark:border-[#333D33] hover:border-[#5B8C5A]/50"
             }`}
           >
             <span className="truncate block text-center leading-tight">
@@ -1607,12 +1647,6 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
             </span>
           </button>
         ))}
-        <button
-          onClick={() => setAddBookOpen(true)}
-          className="flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-colors bg-[#C4933F]/15 text-[#A07A2E] dark:bg-[#C4933F]/20 dark:text-[#D4A94F] border border-[#C4933F]/40 dark:border-[#C4933F]/40 hover:bg-[#C4933F]/25 dark:hover:bg-[#C4933F]/30"
-        >
-          + 추가
-        </button>
       </div>
 
       {/* 책 추가 폼 — 필터 줄 바로 아래 (예전에는 목록 맨 아래라 긴 목록을 지나 내려가야 했다) */}
@@ -1624,17 +1658,25 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
 
       {/* 완독 책 보기/숨기기 토글 (완독 책이 있을 때만 표시) */}
       {completeCount > 0 && filter === "all" && (
-        <div className="flex justify-end">
+        <div className="flex justify-end -mt-1">
           <button
+            role="switch"
+            aria-checked={!hideComplete}
             onClick={() => setHideComplete((v) => !v)}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium border transition-colors ${
-              hideComplete
-                ? "bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border-gray-300 dark:border-gray-600"
-                : "bg-white dark:bg-[#242B24] text-gray-400 dark:text-gray-500 border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600"
-            }`}
+            className="flex items-center gap-2 py-1 text-xs font-medium text-gray-600 dark:text-gray-300"
           >
-            <span>{hideComplete ? "👁" : "🙈"}</span>
-            <span>{hideComplete ? `완독 책 보기 (${completeCount})` : `완독 책 숨기기 (${completeCount})`}</span>
+            <span
+              className={`relative inline-block w-8 h-[18px] rounded-full transition-colors ${
+                hideComplete ? "bg-gray-300 dark:bg-gray-600" : "bg-[#5B8C5A]"
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full bg-white shadow transition-transform ${
+                  hideComplete ? "" : "translate-x-3.5"
+                }`}
+              />
+            </span>
+            완독 책 보기 ({completeCount})
           </button>
         </div>
       )}
@@ -1652,7 +1694,18 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
           </div>
         ) : (
           filtered.map((book) => (
-            <BookCard key={book.id} book={book} todayPagesRead={todayPagesByBook.get(book.id) ?? 0} onRecordPage={setRecordingBook} onDeleteBook={setDeletingBook} onMemo={setMemoBook} onSetTargetDate={setTargetDateBook} onEditBook={setEditingBook} />
+            <BookCard
+              key={book.id}
+              book={book}
+              todayPagesRead={todayPagesByBook.get(book.id) ?? 0}
+              memoCount={memoStatsByBook.get(book.id)?.count ?? 0}
+              latestMemo={memoStatsByBook.get(book.id)?.latest}
+              onRecordPage={setRecordingBook}
+              onDeleteBook={setDeletingBook}
+              onMemo={setMemoBook}
+              onSetTargetDate={setTargetDateBook}
+              onEditBook={setEditingBook}
+            />
           ))
         )}
       </div>

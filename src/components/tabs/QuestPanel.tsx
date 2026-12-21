@@ -6,43 +6,40 @@ import type { Quest, QuestSet } from "@/lib/game/quests";
 
 type QuestTab = "daily" | "weekly" | "monthly";
 
-function QuestCard({ quest }: { quest: Quest }) {
+// 퀘스트 한 줄 — 카드 대신 목록 행으로 (서재 첫 화면에서 책이 더 많이 보이게)
+function QuestRow({ quest }: { quest: Quest }) {
   const percent = quest.total > 0 ? Math.min((quest.progress / quest.total) * 100, 100) : 0;
   const done = quest.completed || percent >= 100;
 
   return (
-    <div
-      className={`rounded-xl p-3 border transition-all ${
-        done
-          ? "bg-[#EEF4EE] dark:bg-[#3D5A3E]/20 border-[#9ABA9A] dark:border-[#3D5A3E]/30"
-          : "bg-white dark:bg-[#2A3229] border-gray-100 dark:border-gray-800"
-      }`}
-    >
-      <div className="flex items-center justify-between mb-1.5">
-        <div className="flex items-center gap-2">
-          <span className="text-base">{quest.icon}</span>
-          <span className={`text-xs font-medium ${done ? "text-[#3D5A3E] dark:text-[#6BA368] line-through opacity-70" : "text-gray-700 dark:text-gray-300"}`}>
+    <li className="py-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-sm leading-none">{done ? "✅" : quest.icon}</span>
+          <span
+            className={`text-[13px] font-medium truncate ${
+              done ? "text-[#3D5A3E] dark:text-[#6BA368] line-through opacity-70" : "text-gray-700 dark:text-gray-200"
+            }`}
+          >
             {quest.title}
           </span>
         </div>
-        <span className="text-xs font-bold text-amber-500 flex-shrink-0 ml-2">
+        <span className={`text-xs font-bold flex-shrink-0 ${done ? "text-gray-400 dark:text-gray-500" : "text-amber-600 dark:text-amber-400"}`}>
           +{quest.reward}G
         </span>
       </div>
-
-      {/* 진행도 바 */}
-      <div className="flex items-center gap-2">
-        <div className="flex-1 h-1.5 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
+      <div className="flex items-center gap-2 mt-1.5 pl-6">
+        <div className="flex-1 h-1.5 bg-white/80 dark:bg-white/10 rounded-full overflow-hidden">
           <div
             className={`h-full rounded-full transition-all ${done ? "bg-[#5B8C5A]" : "bg-[#4A7A8A]"}`}
             style={{ width: `${percent}%` }}
           />
         </div>
-        <span className="text-[10px] text-gray-400 dark:text-gray-500 whitespace-nowrap">
-          {done ? "✓ 완료" : `${quest.progress}/${quest.total}`}
+        <span className="text-[11px] text-gray-500 dark:text-gray-400 whitespace-nowrap tabular-nums">
+          {done ? "완료" : `${quest.progress}/${quest.total}`}
         </span>
       </div>
-    </div>
+    </li>
   );
 }
 
@@ -67,30 +64,37 @@ export function QuestPanel({ quests }: Props) {
   };
 
   const currentQuests = quests[tab];
+  const doneCount = (list: Quest[]) =>
+    list.filter((q) => q.completed || (q.total > 0 && q.progress >= q.total)).length;
+  const dailyDone = doneCount(quests.daily);
 
   return (
     <div className="bg-gradient-to-br from-[#EEF3EE] to-[#E8EDE8] dark:from-[#1F2A1F] dark:to-[#1A231A] rounded-2xl border border-[#D4E4D4] dark:border-[#3D5A3E]/30 overflow-hidden">
-      {/* 헤더 */}
+      {/* 헤더 — 접어도 오늘 퀘스트 진행이 보이게 */}
       <button
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between px-4 py-3"
+        aria-expanded={open}
+        className="w-full flex items-center justify-between px-4 py-2.5"
       >
         <div className="flex items-center gap-2">
           <span className="text-base">📋</span>
-          <span className="font-bold text-[#2D3A2E] dark:text-[#6BA368] text-sm">퀘스트</span>
+          <span className="font-bold text-[#2D3A2E] dark:text-[#6BA368] text-sm">오늘의 퀘스트</span>
+          <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-white/70 dark:bg-white/10 text-[#3D5A3E] dark:text-[#6BA368] tabular-nums">
+            {dailyDone}/{quests.daily.length}
+          </span>
         </div>
-        <span className="text-gray-400 text-xs">{open ? "▲" : "▼"}</span>
+        <span className="text-gray-500 dark:text-gray-400 text-xs">{open ? "접기 ▲" : "펼치기 ▼"}</span>
       </button>
 
       {open && (
-        <div className="px-4 pb-4">
+        <div className="px-4 pb-2">
           {/* 탭 */}
-          <div className="flex gap-1.5 mb-3">
+          <div className="flex gap-1.5 mb-1">
             {(["daily", "weekly", "monthly"] as QuestTab[]).map((t) => (
               <button
                 key={t}
                 onClick={() => setTab(t)}
-                className={`flex-1 py-1 rounded-lg text-xs font-medium transition-colors ${
+                className={`flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   tab === t
                     ? "text-white"
                     : "bg-[#E8EDE8] dark:bg-[#2A342A] text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#D8E8D8] dark:hover:bg-[#2A3A2A]"
@@ -103,13 +107,15 @@ export function QuestPanel({ quests }: Props) {
           </div>
 
           {/* 퀘스트 목록 */}
-          <div className="flex flex-col gap-2">
-            {currentQuests.length === 0 ? (
-              <p className="text-xs text-gray-400 text-center py-2">퀘스트 없음</p>
-            ) : (
-              currentQuests.map((q) => <QuestCard key={q.id} quest={q} />)
-            )}
-          </div>
+          {currentQuests.length === 0 ? (
+            <p className="text-xs text-gray-500 text-center py-3">퀘스트 없음</p>
+          ) : (
+            <ul className="divide-y divide-[#D4E4D4]/80 dark:divide-[#3D5A3E]/30">
+              {currentQuests.map((q) => (
+                <QuestRow key={q.id} quest={q} />
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </div>

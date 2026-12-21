@@ -363,6 +363,7 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId, 
                 onBooksChange={refreshBooks}
                 onStatChange={handleStatChange}
                 onMemoChange={refreshNotes}
+                bookNotes={notes}
               />
             </div>
           )}

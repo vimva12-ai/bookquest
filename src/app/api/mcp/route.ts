@@ -48,6 +48,8 @@ function createBackend(token: string): McpBackend {
       await rpc("mcp_check_token", {});
     },
     addMemo: (content) => rpc("mcp_add_memo", { p_content: content, p_source_app: "claude" }),
+    addBookMemo: (book, content, page) =>
+      rpc("mcp_add_book_memo", { p_book: book, p_content: content, p_page: page, p_source_app: "claude" }),
     searchMemos: (query, limit) => rpc("mcp_search_memos", { p_query: query, p_limit: limit }),
     listBooks: () => rpc("mcp_list_books", {}),
     linkMemos: (a, b) => rpc("mcp_link_memos", { p_memo_a: a, p_memo_b: b }),

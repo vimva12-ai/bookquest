@@ -15,6 +15,8 @@ export class McpInputError extends Error {}
 export interface McpBackend {
   checkToken(): Promise<void>;
   addMemo(content: string): Promise<unknown>;
+  // 책 메모로 저장 (책 제목 또는 id, 쪽수 선택) — supabase-migration-book-memo-tags.sql의 mcp_add_book_memo
+  addBookMemo(book: string, content: string, page: number | null): Promise<unknown>;
   searchMemos(query: string, limit: number): Promise<unknown>;
   listBooks(): Promise<unknown>;
   linkMemos(memoA: string, memoB: string): Promise<unknown>;
@@ -49,8 +51,10 @@ const TOOLS = [
     name: "add_memo",
     title: "Book Quest에 메모 추가",
     description:
-      "Save a memo to the user's Book Quest app as an external memo (not tied to any book). " +
-      "Use this when the user asks to note, jot down, or save a thought to Book Quest. " +
+      "Save a memo to the user's Book Quest app. Use this when the user asks to note, jot down, or save a thought to Book Quest. " +
+      "If the user names one of their books (e.g. '데미안 98쪽에 이 메모 기록해줘'), pass `book` (and `page` if given): " +
+      "the memo is saved on that book as a book memo. Without `book` it is saved as an external memo. " +
+      "If the book is ambiguous or not found, nothing is saved and the error lists candidates — ask the user or call list_books. " +
       "Returns the new memo id, which can be passed to link_memos.",
     inputSchema: {
       type: "object",
@@ -60,6 +64,17 @@ const TOOLS = [
           description: `The memo text, in the user's words. Max ${MAX_MEMO_LENGTH} characters.`,
           minLength: 1,
           maxLength: MAX_MEMO_LENGTH,
+        },
+        book: {
+          type: "string",
+          description:
+            "Optional. Title (or id from list_books) of the user's book this memo belongs to. Spacing and case are ignored; part of the title works if it matches one book.",
+          maxLength: 200,
+        },
+        page: {
+          type: "integer",
+          minimum: 1,
+          description: "Optional page number in that book. Only used together with `book`.",
         },
       },
       required: ["content"],
@@ -111,9 +126,9 @@ const TOOLS = [
 ] as const;
 
 const SERVER_INSTRUCTIONS =
-  "Book Quest is the user's reading tracker. Memos saved with add_memo land in the 'external memos' section of " +
-  "its Notes tab, separate from memos written on a book. Use search_memos to find existing memos and link_memos " +
-  "to connect related ones.";
+  "Book Quest is the user's reading tracker. add_memo with a `book` (and optional `page`) saves the memo on that book, " +
+  "like a memo written in the app; without `book` it lands in the 'external memos' section of the Notes tab. " +
+  "Use list_books to check titles, search_memos to find existing memos and link_memos to connect related ones.";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -140,7 +155,18 @@ async function callTool(backend: McpBackend, name: unknown, rawArgs: unknown) {
       const content = typeof args.content === "string" ? args.content.trim() : "";
       if (!content) throw new McpInputError("content is required");
       if (content.length > MAX_MEMO_LENGTH) throw new McpInputError(`content is longer than ${MAX_MEMO_LENGTH} characters`);
-      return toolText({ saved: true, memo: await backend.addMemo(content) });
+      const book = typeof args.book === "string" ? args.book.trim() : "";
+      if (book) {
+        if (book.length > 200) throw new McpInputError("book is longer than 200 characters");
+        let page: number | null = null;
+        if (args.page !== undefined && args.page !== null) {
+          const n = typeof args.page === "string" ? Number(args.page) : args.page;
+          if (typeof n !== "number" || !Number.isInteger(n) || n < 1) throw new McpInputError("page must be a positive integer");
+          page = n;
+        }
+        return toolText({ saved: true, saved_as: "book_memo", memo: await backend.addBookMemo(book, content, page) });
+      }
+      return toolText({ saved: true, saved_as: "external_memo", memo: await backend.addMemo(content) });
     }
     case "search_memos": {
       const query = typeof args.query === "string" ? args.query : "";

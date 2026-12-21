@@ -1,13 +1,16 @@
 // 이 파일이 하는 일: 메모 상세 — 본문([[링크]] 누르면 그 메모로 이동) + 연결된 메모(백링크) + 주변 지도
 // - 연결된 메모 = note_links로 연결된 메모 ∪ 본문에서 이 메모를 [[ ]]로 가리키는 메모
 //   각 항목에 "↗ 이 메모가 언급" / "↩ 이 메모를 언급" 표시
+// - 같은 태그 메모 = 태그가 겹치는 메모 (위 연결과 겹치면 뺀다)
 // - 화면 안에서 이동한 기록을 쌓아 "← 뒤로"로 돌아간다
 // - MemoModal(z-50) 위, LinkPickerModal(z-60) 아래 → z-[55]
 "use client";
 
 import { useMemo, useState } from "react";
 import { NoteText } from "@/components/notes/NoteText";
-import { formatNoteDate, noteOriginLabel, notesMentioning } from "@/lib/notes";
+import { TagChips } from "@/components/notes/TagChips";
+import { friendlyNoteDate, noteOriginLabel, notesMentioning } from "@/lib/notes";
+import { noteTags, tagRelated } from "@/lib/tags";
 import { noteRef, plainNoteText, wikiRefs } from "@/lib/wikilinks";
 import type { ReadingNote } from "@/types/database";
 
@@ -18,6 +21,7 @@ interface Props {
   noteById: Map<string, ReadingNote>;
   refIndex: Map<string, ReadingNote>;
   bookTitleById: Map<string, string>;
+  tagIndex?: Map<string, string[]>; // 같은 태그 메모 찾기 (useNoteGraph.tagIndex)
   onLink: (noteId: string) => void; // 🔗 연결 화면 열기
   onClose: () => void;
 }
@@ -29,7 +33,7 @@ interface Related {
   mentionedHere: boolean; // 이 메모 본문이 상대를 [[ ]]로 가리킴
 }
 
-export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bookTitleById, onLink, onClose }: Props) {
+export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bookTitleById, tagIndex, onLink, onClose }: Props) {
   const [history, setHistory] = useState<string[]>([noteId]);
   const currentId = history[history.length - 1];
   const note = noteById.get(currentId);
@@ -59,13 +63,21 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
       }));
   }, [note, notes, linkMap, noteById, refIndex]);
 
+  const sameTag = useMemo(() => {
+    if (!note || !tagIndex) return [];
+    const exclude = new Set(related.map((r) => r.note.id));
+    return tagRelated(note, tagIndex, noteById, exclude, 8)
+      .map((r) => ({ note: noteById.get(r.noteId), shared: r.shared }))
+      .filter((r): r is { note: ReadingNote; shared: string[] } => Boolean(r.note));
+  }, [note, tagIndex, noteById, related]);
+
   return (
     <div
       className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/30 dark:bg-black/50"
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md max-h-[85vh] bg-white dark:bg-[#242B24] rounded-t-2xl sm:rounded-2xl shadow-xl flex flex-col"
+        className="w-full sm:max-w-md max-h-[90dvh] bg-white dark:bg-[#242B24] rounded-t-3xl sm:rounded-2xl shadow-xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 헤더 */}
@@ -98,14 +110,15 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
           <div className="flex-1 overflow-y-auto px-4 py-3 scrollbar-hide flex flex-col gap-4">
             {/* 본문 */}
             <section>
-              <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words leading-relaxed">
+              <p className="text-[15px] leading-7 text-gray-800 dark:text-gray-100 whitespace-pre-wrap break-words">
                 <NoteText content={note.content} refIndex={refIndex} onOpen={go} />
               </p>
+              <TagChips tags={noteTags(note)} className="mt-2" />
               <div className="flex items-center justify-between mt-2">
-                <span className="text-[10px] text-gray-400 dark:text-gray-500">{formatNoteDate(note.created_at)}</span>
+                <span className="text-xs text-gray-500 dark:text-gray-400">{friendlyNoteDate(note.created_at)}</span>
                 <button
                   onClick={() => onLink(note.id)}
-                  className="text-[11px] px-2 py-0.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
+                  className="min-h-9 text-[13px] font-medium px-2.5 -mr-2.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
                 >
                   🔗 연결 추가·해제
                 </button>
@@ -152,6 +165,34 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
                 </div>
               )}
             </section>
+
+            {/* 같은 태그 메모 (자동 연결) */}
+            {sameTag.length > 0 && (
+              <section>
+                <p className="text-xs font-semibold text-[#8A6420] dark:text-[#E0B868] mb-1.5">🏷 같은 태그 메모 {sameTag.length}</p>
+                <div className="flex flex-col gap-1.5">
+                  {sameTag.map(({ note: n, shared }) => (
+                    <button
+                      key={n.id}
+                      onClick={() => go(n.id)}
+                      className="text-left rounded-xl px-3 py-2 bg-[#C4933F]/[0.07] dark:bg-[#C4933F]/10 hover:bg-[#C4933F]/15 transition-colors"
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                          {n.source === "external" ? "📥" : "📖"} {noteOriginLabel(n, bookTitleById)}
+                        </span>
+                        <span className="flex-shrink-0 text-[11px] text-[#8A6420] dark:text-[#E0B868]">
+                          {shared.map((t) => `#${t}`).join(" ")}
+                        </span>
+                      </span>
+                      <span className="text-[13px] leading-5 text-gray-700 dark:text-gray-300 mt-0.5 line-clamp-2 break-words">
+                        {plainNoteText(n.content)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
       </div>

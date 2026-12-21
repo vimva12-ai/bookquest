@@ -109,6 +109,18 @@ export function noteOriginLabel(note: ReadingNote, bookTitleById: Map<string, st
   return note.page ? `${title} · p.${note.page}` : title;
 }
 
+// 메모 카드용 날짜: 오늘 22:10 / 어제 22:10 / 12월 20일 / (다른 해) 2025년 12월 20일
+export function friendlyNoteDate(isoStr: string, now: Date = new Date()): string {
+  const d = new Date(isoStr);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOf(now) - startOf(d)) / 86_400_000);
+  if (days === 0) return `오늘 ${hm}`;
+  if (days === 1) return `어제 ${hm}`;
+  const md = `${d.getMonth() + 1}월 ${d.getDate()}일`;
+  return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}년 ${md}`;
+}
+
 export function formatNoteDate(isoStr: string): string {
   const d = new Date(isoStr);
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;

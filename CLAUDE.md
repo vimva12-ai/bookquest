@@ -81,7 +81,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 | `user_stats` | 4종 스탯 (wisdom/empathy/insight/creation) |
 | `books` | 책 목록. `target_date DATE` — 완독 목표일 (nullable) |
 | `reading_logs` | 페이지 기록. `genre` 컬럼 포함 — 책 삭제 후에도 스탯 보존 목적. `book_id`는 `ON DELETE SET NULL` |
-| `reading_notes` | 메모. `source` = `'book'`(책 정보에서 쓴 메모, `book_id` 필수) / `'external'`(책과 무관한 외부 메모, `book_id` NULL) — CHECK 제약으로 강제. `source_app`(외부 메모 출처: `manual`/`claude`/`pickle`…), `page INT NULL`, `is_public BOOL`. `book_id`는 `ON DELETE CASCADE` |
+| `reading_notes` | 메모. `source` = `'book'`(책 정보에서 쓴 메모, `book_id` 필수) / `'external'`(책과 무관한 외부 메모, `book_id` NULL) — CHECK 제약으로 강제. `source_app`(외부 메모 출처: `manual`/`claude`/`pickle`…), `page INT NULL`, `is_public BOOL`, `tags text[] NULL`(자동 태그, # 없이. NULL = 아직 안 붙임 / `{}` = 붙일 태그 없음). `book_id`는 `ON DELETE CASCADE` |
 | `note_links` | 메모 간 링크(방향 없음). 항상 `note_a < note_b`로 저장(`src/lib/notes.ts`의 `orderPair`) + UNIQUE. 양쪽 메모 삭제 시 CASCADE. RLS: 본인 링크만, 양쪽 메모 모두 본인 소유일 때만 생성 |
 | `connector_tokens` | Claude 커넥터 연결 토큰. 원문은 만들 때 한 번만 화면에 보여주고 DB에는 `token_hash`(SHA-256 hex) + `token_hint`(끝 4자리)만 저장. RLS: 본인 토큰 조회/생성/삭제만 (수정 정책 없음 — `last_used_at`은 함수가 갱신) |
 | `user_equipment` | 장비 6부위 (유저당 1행) |
@@ -96,6 +96,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 5. `supabase-migration-target-date.sql` — books.target_date 컬럼
 6. `supabase-migration-memo-links.sql` — reading_notes.source/source_app, book_id NULL 허용, note_links 테이블. **코드 배포 전에 먼저 실행**해야 한다 (안 하면 퀘스트 메모 집계·노트 탭이 동작하지 않음)
 7. `supabase-migration-claude-connector.sql` — connector_tokens 테이블 + `connector_user_id`(내부 전용, anon/authenticated 실행 권한 회수) + `mcp_*` SECURITY DEFINER 함수 5개(anon 실행 가능, 토큰 필수). 6번 다음에 실행.
+8. `supabase-migration-book-memo-tags.sql` — `reading_notes.tags text[]` 칸 + `mcp_add_book_memo`(커넥터에서 "이 책 몇 쪽에 메모" → 그 책의 책 메모로 저장). 7번 다음에 실행. 앱 코드는 tags 칸이 없어도 동작한다(`note.tags`가 undefined면 태그 저장·자동 태그를 건너뜀).
 
 6·7번은 2026-12-14에 운영 DB에 적용 완료 (기존 메모 49개 모두 `source='book'`으로 백필 확인). 둘 다 여러 번 실행해도 안전하다.
 
@@ -134,7 +135,8 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 탭별 컴포넌트 (`src/components/tabs/`):
 
-- **`LibraryTab.tsx`** — 책 추가/수정/삭제/페이지 기록/목표일 설정. `AddBookForm`(카카오 검색 + 직접 입력)은 **필터 줄 바로 아래**에 인라인으로 열린다 — 필터 줄의 "+ 추가" 버튼이 유일한 입구이고, 닫혀 있을 때는 아무것도 그리지 않는다 (예전처럼 목록 맨 아래에 두면 긴 목록을 지나 내려가야 했다).
+- **`LibraryTab.tsx`** — 책 추가/수정/삭제/페이지 기록/목표일 설정. 맨 위에 "📚 내 서재 N권 [＋ 책 추가]" 줄, 그 아래 필터 줄. `AddBookForm`(카카오 검색 + 직접 입력)은 **필터 줄 바로 아래**에 인라인으로 열린다 — "＋ 책 추가" 버튼이 유일한 입구이고, 닫혀 있을 때는 아무것도 그리지 않는다 (예전처럼 목록 맨 아래에 두면 긴 목록을 지나 내려가야 했다).
+  - **책 카드**: 윗줄(표지·제목·저자·장르·기록 버튼) → 카드 폭 전체 진행 바 → 오늘 목표 문구 → **메모 영역**("📝 메모 N개 + 최근 메모 한 줄", 없으면 "＋ 첫 메모 남기기", 누르면 MemoModal) → 아랫줄(목표일 · 수정 · 삭제). 메모 개수·최근 메모는 AppShell `notes`(책 메모)를 `bookNotes` prop으로 받아 계산한다 — MemoModal에서 저장/삭제하면 `onMemoChange`(=`refreshNotes`)로 갱신된다.
   - **모달 목록**: `RecordPageModal`(기록), `EditBookModal`(수정), `DeleteConfirmModal`(삭제 확인), `TargetDateModal`(목표일), `MemoModal`(메모)
   - **EditBookModal**: 제목/저자/출판사/전체 페이지/장르/독서 상태 수정 가능. 완독 상태 변경 시 `completed_at` 자동 처리. `total_pages`는 `read_pages` 미만으로 내릴 수 없음.
   - **완독 책 보기/숨기기 토글**: `hideComplete` state, **기본값 `true`(숨김)** — "완독 책 보기 (N)"를 눌러야 보인다. 저장하지 않으므로 앱을 다시 열면 다시 숨김. "전체" 필터에서 완독 책이 있을 때만 버튼 표시(읽는 중/읽을 책 필터엔 원래 완독 책이 없고, "완독" 탭에서는 항상 보인다).
@@ -142,13 +144,22 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - **완독 목표일**: `target_date`를 책 추가 시 또는 카드의 "목표일" 버튼으로 독립 설정 가능. 목표일 당일 포함해서 `daysLeft + 1`일로 일일 페이지를 나눈다.
   - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 국립중앙도서관 페이지 수(`official_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값은 **따로 요청**한다(`?source=community` 빠름 / `?source=nl` 0.5~5초) — 커뮤니티 값을 먼저 채우고 국립중앙도서관 값은 오는 대로 덮는다. 그사이 사용자가 쪽수를 직접 고치거나 칩을 누르면(`pagesTouchedRef`) 늦게 온 값으로 덮어쓰지 않는다. 다른 책을 고르면 쪽수를 0으로 비우고, 쪽수가 비어 있으면 저장되지 않는다(`required`). 늦게 온 카카오 검색 결과는 `searchSeqRef`로 버린다. 저장 중에는 취소 버튼이 잠긴다. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다. 국립중앙도서관 값을 보여주는 힌트에는 이용약관상 "출처: 국립중앙도서관 OpenAPI" 표시가 필수다.
   - **서재 정렬**: 완독 책 맨 아래 → 목표일 있는 책 우선 → 최근 읽은 책 우선.
-- **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함. 저장 시 `source`를 지정하지 않으므로 DB 기본값 `'book'`이 들어간다. 각 메모의 "🔗 연결"로 다른 메모(다른 책 메모·외부 메모)와 링크.
-- **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모 / 🕸️ 연결 지도" 세 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
+- **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 헤더는 책 제목이 주인공("데미안 / 📝 독서 메모 N개"). 입력창 아래 줄 = 쪽수 · 🔒나만/🌍공개 · 🔗 메모 잇기 · 저장 (`WikiTextarea`의 `toolbar` prop). 메모마다 "p.98 · 어제 22:10" → 본문(15px) → 태그 칩 → 🔗연결/공유/수정/삭제 → 연결된 메모·같은 태그 메모. 저장 시 `source`를 지정하지 않으므로 DB 기본값 `'book'`이 들어가고, 저장 직후 `autoTag([id])`로 태그를 붙인다. 수정 모드에서 태그를 직접 고칠 수 있다(띄어쓰기 구분, 비우면 `{}`).
+- **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모 / 🕸️ 연결 지도" 세 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정(태그 포함)/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
+  - **검색**(본문·책 제목·태그, 입력 즉시) + **책별 필터 칩**(메모 있는 책만, 책 메모 섹션) + **연결 태그 칩**(메모 2개 이상이 가진 태그만). `#태그`로 검색하거나 태그 칩을 누르면 책 메모·외부 메모를 가리지 않고 그 태그 메모를 모아 보여 준다. 결과가 없으면 "검색 초기화".
+  - **🌱 그때의 내 생각**: 14일 넘은 메모 중 하나를 날짜 시드로 골라 맨 위에 보여 준다(같은 날엔 같은 메모, 검색·필터 중엔 숨김). 누르면 메모 상세.
+  - 카드: 책 제목(초록, 외부는 주황 출처) + p. → 본문 15px → 태그 칩 → 날짜·버튼 → `LinkedNotes`(카드 안 카드 대신 왼쪽 세로줄: 초록=직접 연결, 금색=같은 태그).
 - **연결 지도** (`src/components/notes/NoteGraphView.tsx`, 배치는 `src/lib/note-graph-layout.ts`) — 책(회색 큰 점) 주위에 그 책 메모(초록)가 점선으로 모이고, 외부 메모는 주황, 직접 연결(`note_links`)은 진한 실선. 연결이 0개여도 구조가 보이도록 책 묶음을 넣었다. "연결된 메모만" 필터, 점 탭 → 아래 카드 + "🔗 연결"(LinkPickerModal). 끌기=이동, 두 손가락/휠=확대, ＋/－/⤢ 버튼.
   - 배치는 `d3-force`를 **그리기 전에 300틱 돌린 정적 배치**다(애니메이션 없음, 같은 데이터면 같은 모양). 점 끌어 옮기기는 없다.
   - 글자는 확대 배율·화면 폭과 상관없이 화면 px로 고정(`unitsPerPx`를 ResizeObserver로 측정)하고, 배경색 테두리(`paint-order: stroke`)로 점 위에서도 읽히게 한다. 화면 맞춤 경계에 책 이름 폭(`LABEL_UNITS_PER_CHAR`)을 넣어 가장자리 이름이 잘리지 않게 한다.
   - 휠 리스너는 passive가 아니어야 해서 `addEventListener`로 직접 등록한다. 빈 상태에서는 svg가 사라지므로 `hasNodes`에 의존해 다시 등록한다.
-- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·`linkWikiTargets`·`notesMentioning`·출처 라벨), `src/lib/wikilinks.ts`([[링크]] 파싱), `src/components/notes/`(`useNoteGraph` 훅 — `notes`/`links`/`linkMap`/`noteById`/`refIndex`, `LinkPickerModal`, `LinkedNotes`, `WikiTextarea`, `NoteText`, `NoteDetailModal`). NotesTab과 MemoModal이 함께 쓴다.
+- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·`linkWikiTargets`·`notesMentioning`·출처 라벨·`friendlyNoteDate`), `src/lib/wikilinks.ts`([[링크]] 파싱), `src/lib/tags.ts`(태그), `src/components/notes/`(`useNoteGraph` 훅 — `notes`/`links`/`linkMap`/`noteById`/`refIndex`/`tagIndex`/`taggingIds`/`autoTag`, `LinkPickerModal`, `LinkedNotes`, `TagChips`, `WikiTextarea`, `NoteText`, `NoteDetailModal`). NotesTab과 MemoModal이 함께 쓴다.
+- **태그·태그 연결** (`src/lib/tags.ts`, 순수 함수)
+  - 메모의 태그 = `tags` 칸(AI 자동/직접 수정) ∪ 본문 속 `#해시태그`(직접 쓴 것, mcp-worker 커넥터가 마지막 줄에 붙인 `#태그`). `noteTags()`로 합쳐 읽는다. 너무 일반적인 태그(독서·메모·생각…)는 `STOP_TAGS`로 버린다.
+  - **자동 태그**: `/api/notes/tags`(아래 API 참고). 새 메모 저장 직후 `autoTag([id])`, 그리고 노트 화면·메모 창을 열 때 `tags`가 NULL인 메모를 최근 것부터 6개씩 채운다(커넥터로 들어온 메모도 여기서 태그가 생긴다). 한 페이지(새로고침 전)에서 채우기는 최대 36개, 한 묶음이 하나도 못 채우면 멈춘다. 같은 페이지에서 한 메모는 한 번만 요청하고, 503(AI 없음·태그 칸 없음·무료 한도 소진)이면 그 페이지에서는 더 요청하지 않는다. 결과는 전체를 다시 불러오지 않고 해당 메모의 `tags`만 바꿔 넣는다.
+  - 수정 화면에서 태그 입력을 건드리지 않으면 `tags`를 보내지 않는다(아직 NULL이면 AI가 채우도록). 태그를 고치면 그 값으로 저장되고 AI가 덮어쓰지 않는다. 비교 기준은 수정을 시작할 때의 태그다(수정 중에 AI 태그가 도착해도 지우지 않게). 나만→공개로 바꾸면서 태그를 직접 정하지 않으면 `tags`를 NULL로 비우고 공개 후보로 다시 만든다(`autoTag(ids, retry=true)`).
+  - 태그 칩·`#태그` 검색은 있는 태그와 똑같으면 정확히 일치(칩 숫자와 결과 수가 같게), 입력 중인 앞부분이면 포함 검색.
+  - **태그 연결은 저장하지 않고 계산**한다 — `tagRelated()`(겹치는 태그 많은 순, 직접 연결은 뺌)로 카드·메모 상세의 "🏷 같은 태그 메모", `tagEdges()`(태그마다 메모를 시간순으로 한 줄로 이음 → 메모가 많아도 선이 폭발하지 않음)로 연결 지도의 금색 점선. 태그를 고치면 연결도 저절로 바뀐다. `note_links`(직접 연결)와 별개.
 - **[[링크]]** (옵시디언식) — 메모 입력창(`WikiTextarea`)에서 `[[`를 치거나 "[[ ]] 메모 링크" 버튼을 누르면 메모 검색 목록이 뜨고, 고르면 본문에 `[[대상 본문 앞 18자…|대상 id 앞 8자]]`가 들어간다. 메모에 제목이 없어서 표시 글자를 앞에 둔다(편집창에서 읽히게).
   - **연결의 기준은 `note_links`**. 저장(추가·수정) 때 `linkWikiTargets`가 본문의 [[ ]] 대상과 연결을 **추가만** 한다. 본문에서 지워도 연결은 남고, 해제는 🔗 연결 화면에서 한다. 대상 메모를 고쳐도 표시 글자는 그대로지만 id로 찾으므로 링크는 동작한다. 대상이 지워지면 취소선.
   - 화면 표시는 `NoteText`(누르면 그 메모 상세), 미리보기·검색·공유 문구는 `plainNoteText`로 `|id`를 뺀다. MCP(`search_memos`)는 본문 원문 그대로 돌려준다.
@@ -156,7 +167,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - Tailwind v4에서 `block`과 `line-clamp-*`를 같이 쓰면 `block`이 이겨 말줄임이 안 된다 — `line-clamp`만 쓸 것.
 - **메모 상세** (`NoteDetailModal`, z-[55]: MemoModal 위·LinkPickerModal 아래) — 메모 본문/[[링크]]/연결 목록을 누르면 열린다. 본문 + 주변 지도(가운데=이 메모, 안쪽 원=연결된 메모, 바깥 원=그 메모들의 연결) + "연결된 메모"(= `note_links` 연결 ∪ 본문에서 서로 [[ ]]로 가리키는 메모, "↗ 언급함/↩ 언급됨/· 연결 전" 표시). 안에서 이동한 기록을 쌓아 "← 뒤로". 노트 탭 목록·연결 지도("열기")·책 메모 창(MemoModal)에서 연다.
 - **`ClaudeConnectModal.tsx`** (`src/components/notes/`) — 노트 탭 "🤖 Claude 연결" 버튼. `bq_` + 32바이트 랜덤(base64url) 토큰을 브라우저에서 만들고 `crypto.subtle`로 SHA-256 해시해 `connector_tokens`에 insert. 원문은 이 화면에서 한 번만 보여준다. 커넥터 URL(`{origin}/api/mcp`)·헤더(`Authorization: Bearer bq_…`) 안내와 토큰 목록/삭제("연결 끊기")를 포함.
-- **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음.
+- **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음. 퀘스트를 카드 대신 한 패널 안의 목록 줄로 보여 주고(첫 화면에 책이 더 보이게), 헤더에 "오늘의 퀘스트 0/3"을 늘 표시한다(접어도 보임).
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.
 - **`ShopTab.tsx`** — 장비 구매. 슬롯 탭 전환 시 `previewTier` state가 리셋되며, 등급 행 클릭 시 미리보기 캐릭터에 즉시 반영. 구매 버튼만 `e.stopPropagation()`으로 미리보기 클릭과 분리.
 - **`AchievementsTab.tsx`** — 28개 업적 카드. `AchievementStats`를 prop으로 받으며 DB 조회 없음.
@@ -247,10 +258,12 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 
 - **`/api/mcp`** — Claude 커스텀 커넥터용 원격 MCP 서버 (Streamable HTTP, stateless, JSON-RPC 2.0, tools만). POST만 받고 GET/DELETE는 405. `Authorization: Bearer bq_…` 헤더 필수 — 없거나 틀리면 401 (`WWW-Authenticate: Bearer realm="bookquest"`, `resource_metadata` 없음 → Claude가 OAuth를 시작하지 않음). 본문 100KB 초과는 413.
   - 프로토콜 처리는 `src/lib/mcp/server.ts`의 `handleMcpBody` (DB 무관, `McpBackend` 인터페이스로 주입). route는 anon 키 `@supabase/supabase-js` 클라이언트로 `mcp_*` RPC만 호출한다 — service role 키 불필요. RPC 오류 SQLSTATE `28000` → 401, `22023` → 도구 결과 `isError`.
-  - 도구 4개: `add_memo`(외부 메모, `source_app='claude'`), `search_memos`(내용·책 제목 검색, 최대 50), `list_books`, `link_memos`.
+  - 도구 4개: `add_memo`(외부 메모, `source_app='claude'`. `book`(제목 일부 또는 id)·`page`를 주면 `mcp_add_book_memo`로 그 책의 책 메모로 저장 — 못 찾거나 여러 권이면 저장 안 하고 후보를 오류로 알려 준다), `search_memos`(내용·책 제목 검색, 최대 50), `list_books`, `link_memos`.
+  - 사용자의 Claude에 실제로 붙어 있는 "Book Quest 메모" 커넥터는 별도 Worker `mcp-worker/`(bookquest-mcp, Google 로그인)다. 거기에도 같은 `book`/`page`를 넣어야 Claude에서 책 메모로 저장된다.
   - 공식 MCP SDK는 쓰지 않는다 — express/hono/ajv를 끌고 오고 ajv의 `new Function`은 Workers에서 막힌다.
   - Claude는 Anthropic 클라우드에서 접속하므로 공개 HTTPS 주소(배포 URL)가 있어야 연결된다. localhost로는 Claude 연결 불가 — 로컬 검증은 curl로 한다.
 
+- **`/api/notes/tags`** — 메모 자동 태그. POST `{ ids }`(최대 10, 로그인 쿠키 필요, 본인 메모만) → Cloudflare Workers AI(`env.AI`, `wrangler.jsonc`의 `ai` 바인딩, 키 없음)로 태그 1~3개를 만들어 `reading_notes.tags`에 저장. 사용자의 기존 태그 목록을 함께 넘겨 같은 뜻이면 기존 태그를 다시 쓰게 한다(그래야 메모가 같은 태그로 이어진다). 모델은 `MODELS` 순서대로 시도(Gemma 4 → Llama 3.3; 시간 초과·한도 소진이면 다음 모델로 넘어가지 않음), 모두 실패하면 저장 안 함(NULL로 남아 다음에 다시). **`tags`가 NULL인 메모만 처리하고 저장도 "아직 NULL일 때만"** 한다 — 직접 고친 태그를 덮어쓰지 않고, 반복 요청에 AI를 다시 부르지 않는다. 공개 메모에는 공개 메모에 쓴 태그만 후보로 준다(공개 메모 행은 누구나 읽을 수 있음). 12자 미만 메모는 AI 없이 `{}`. 태그 칸이 없거나(42703) 로컬 `next dev`(AI 바인딩 없음)거나 무료 한도(하루 10,000 neurons)를 다 쓰면 503 — 요금은 없다. 사용자별 호출 제한은 없다(개인 앱 규모 기준).
 - **`/api/books/search`** — 카카오 책 검색 API 프록시. `KAKAO_REST_API_KEY`를 서버에서만 사용. `?q=검색어&size=10` 쿼리 파라미터.
 - **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 국립중앙도서관 페이지 수를 병렬 조회해 `{ data, official_pages }` 반환. `source=community|nl`이면 한쪽만 조회한다. 국립중앙도서관 시간 제한은 8초(`TIMEOUT_MS`, 4초일 때 운영에서 자주 시간 초과) (조회는 `src/lib/nl-isbn.ts`의 `fetchNlPageCount`, ISBN 서지정보 API `seoji/SearchApi.do`의 `PAGE` 필드를 `parseNlPage`로 숫자 변환, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
 
@@ -270,6 +283,7 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
   - 측정한 득실: Worker→Supabase 한 번이 LAX 실행 약 0.18초 → 서울 실행 약 0.025초. 대신 미국에 도착한 요청을 서울로 넘기는 데 요청마다 약 0.17초가 더 든다. 그래서 DB를 안 부르는 요청(`/login` 등)은 느려지고, 1번이면 비슷하고, 2번 이상(앱을 1시간 넘게 쉬었다 열 때: 토큰 갱신 + 6개 조회)부터 빨라진다. `page.tsx`에서 조회를 동시에 보내는 것이 그래서 중요하다.
   - 사용자↔Cloudflare 구간(연결 맺기 약 0.4초)은 코드로 못 줄인다. 서울로 연결되는 주소(예: pages.dev 앞단)가 필요하다.
 - 시간 기록 로그: 첫 화면(`/`) 요청마다 `[perf mw]`(미들웨어 로그인 확인 ms·`cookiesUpdated` 세션 쿠키를 새로 썼는지(갱신 또는 삭제)·로그인 여부)가, 로그인된 요청이면 `[perf /]`(`page.tsx`: 쿼리별 ms·책/기록 개수·UTF-8 KB)도 한 줄씩 남는다. 사용자 정보는 없다. `npx wrangler tail bookquest --format json`으로 실시간 확인. 2026-12-21 측정: 서버 0.09~0.36초, 로그인 확인 0ms, 6개 조회 46~240ms(처음 연결일 때 가장 느림).
+- Workers AI: `wrangler.jsonc`의 `ai` 바인딩(`AI`) — 메모 자동 태그 전용(`/api/notes/tags`).
 - 로그: `wrangler.jsonc`의 `observability`가 켜져 있어 대시보드 Worker → Observability에서 요청·오류 로그를 볼 수 있다.
 - 로컬 확인: `npm run preview`(8787) 또는 `.claude/launch.json`의 "Cloudflare Workers Preview"(3000 — Supabase 허용 목록에 있는 포트라 Google 로그인까지 된다). 배포 관련 변경은 **반드시 이걸로 먼저 확인**한다 (`next dev`는 Workers 런타임이 아니다).
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요
