@@ -77,11 +77,13 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 | 테이블 | 역할 |
 |--------|------|
-| `users` | 프로필, EXP, 골드, 레벨, 스트릭 |
+| `users` | 프로필, EXP, 골드, 레벨, 스트릭. `journal_ai BOOL`(기본 true) — 일기 본문을 AI에 보낼지(계정 설정) |
 | `user_stats` | 4종 스탯 (wisdom/empathy/insight/creation) |
 | `books` | 책 목록. `target_date DATE` — 완독 목표일 (nullable) |
 | `reading_logs` | 페이지 기록. `genre` 컬럼 포함 — 책 삭제 후에도 스탯 보존 목적. `book_id`는 `ON DELETE SET NULL` |
-| `reading_notes` | 메모. `source` = `'book'`(책 정보에서 쓴 메모, `book_id` 필수) / `'external'`(책과 무관한 외부 메모, `book_id` NULL) — CHECK 제약으로 강제. `source_app`(외부 메모 출처: `manual`/`claude`/`pickle`…), `page INT NULL`, `is_public BOOL`, `tags text[] NULL`(자동 태그, # 없이. NULL = 아직 안 붙임 / `{}` = 붙일 태그 없음). `book_id`는 `ON DELETE CASCADE` |
+| `reading_notes` | 메모·일기. `source` = `'book'`(책 정보에서 쓴 메모, `book_id` 필수) / `'external'`(책과 무관한 외부 메모, `book_id` NULL) / `'journal'`(기록 탭의 하루 기록 — `book_id` NULL, `record_date DATE` 필수, `mood SMALLINT` 1~5 선택, **`is_public=false` 강제**, 하루 1개 `UNIQUE(user_id, record_date)`) — CHECK 제약으로 강제. `source_app`(외부 메모 출처: `manual`/`claude`/`pickle`…), `page INT NULL`, `is_public BOOL`, `tags text[] NULL`(자동 태그, # 없이. NULL = 아직 안 붙임 / `{}` = 붙일 태그 없음). `book_id`는 `ON DELETE CASCADE` |
+| `weekly_reviews` | AI 주간 회고. `(user_id, week_start)` PK — 주(월요일 시작)마다 1행. `content JSONB`(`{summary, highlights[{date,text}], moodTrend, keywords[], suggestion}`), `facts JSONB`(만들 때 쓴 숫자 요약), `model`, `updated_at`. RLS 본인만 |
+| `weekly_review_attempts` | AI 회고 사용 횟수(무료 한도 지키기). RLS 켜짐 + 정책 없음 — 화면에서는 읽지도 고치지도 못하고 DB 함수 `reserve_weekly_review(date)`(SECURITY DEFINER)만 쓴다 |
 | `note_links` | 메모 간 링크(방향 없음). 항상 `note_a < note_b`로 저장(`src/lib/notes.ts`의 `orderPair`) + UNIQUE. 양쪽 메모 삭제 시 CASCADE. RLS: 본인 링크만, 양쪽 메모 모두 본인 소유일 때만 생성 |
 | `connector_tokens` | Claude 커넥터 연결 토큰. 원문은 만들 때 한 번만 화면에 보여주고 DB에는 `token_hash`(SHA-256 hex) + `token_hint`(끝 4자리)만 저장. RLS: 본인 토큰 조회/생성/삭제만 (수정 정책 없음 — `last_used_at`은 함수가 갱신) |
 | `user_equipment` | 장비 6부위 (유저당 1행) |
@@ -97,6 +99,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 6. `supabase-migration-memo-links.sql` — reading_notes.source/source_app, book_id NULL 허용, note_links 테이블. **코드 배포 전에 먼저 실행**해야 한다 (안 하면 퀘스트 메모 집계·노트 탭이 동작하지 않음)
 7. `supabase-migration-claude-connector.sql` — connector_tokens 테이블 + `connector_user_id`(내부 전용, anon/authenticated 실행 권한 회수) + `mcp_*` SECURITY DEFINER 함수 5개(anon 실행 가능, 토큰 필수). 6번 다음에 실행.
 8. `supabase-migration-book-memo-tags.sql` — `reading_notes.tags text[]` 칸 + `mcp_add_book_memo`(커넥터에서 "이 책 몇 쪽에 메모" → 그 책의 책 메모로 저장). 7번 다음에 실행. 앱 코드는 tags 칸이 없어도 동작한다(`note.tags`가 undefined면 태그 저장·자동 태그를 건너뜀).
+9. `supabase-migration-journal.sql` — 하루 기록·주간 회고. `reading_notes.record_date/mood` 칸, `source` CHECK에 `'journal'` 추가, 공개 읽기 정책("Public notes are readable")이 **이미 있는 DB에서만** 그 정책에서 일기 제외(운영 DB에는 이 정책이 없고 메모는 본인만 읽는다 — 새로 만들면 공개 표시 메모가 남에게 열리므로 만들지 않는다), 커넥터 함수 `mcp_search_memos`/`mcp_link_memos`에서 일기 제외(Claude·피클이 일기를 읽거나 잇지 못함), `weekly_reviews` 테이블, `users.journal_ai`(일기를 AI에 보낼지), `weekly_review_attempts` + `reserve_weekly_review()`(AI 회고 하루 6번 제한). 8번 다음에 실행. **코드 배포 전에 먼저 실행** — 안 하면 일기 저장이 "DB 업데이트가 필요해요"로 막힌다(다른 기능은 그대로 동작).
 
 6·7번은 2026-12-14에 운영 DB에 적용 완료 (기존 메모 49개 모두 `source='book'`으로 백필 확인). 둘 다 여러 번 실행해도 안전하다.
 
@@ -127,9 +130,9 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 ### 탭 구조
 
-`TabId` 타입: `"library" | "notes" | "character" | "shop" | "achievements" | "stats"`
+`TabId` 타입: `"library" | "record" | "notes" | "character" | "shop" | "achievements" | "stats"` (하단 탭 7개 — 320px 화면에서 한 칸 46px라 라벨은 2~3글자로 유지)
 
-`StatsTab`(Recharts)·`NotesTab`(d3-force)은 AppShell에서 `next/dynamic`으로 나중에 불러온다 — 첫 화면 JS(gzip)가 331→220KiB로 줄었다. 첫 화면이 뜨고 2초 뒤 미리 받아 두어 탭 전환은 기다리지 않는다. 새 무거운 라이브러리를 쓰는 탭도 같은 방식으로 넣을 것.
+`StatsTab`(Recharts)·`NotesTab`(d3-force)·`RecordTab`은 AppShell에서 `next/dynamic`으로 나중에 불러온다 — 첫 화면 JS(gzip)가 331→220KiB로 줄었다. 첫 화면이 뜨고 2초 뒤 미리 받아 두어 탭 전환은 기다리지 않는다. 새 무거운 라이브러리를 쓰는 탭도 같은 방식으로 넣을 것.
 
 대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다. AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
 
@@ -146,17 +149,28 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
   - **서재 정렬**: 완독 책 맨 아래 → 목표일 있는 책 우선 → 최근 읽은 책 우선.
 - **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 헤더는 책 제목이 주인공("데미안 / 📝 독서 메모 N개"). 입력창 아래 줄 = 쪽수 · 🔒나만/🌍공개 · 🔗 메모 잇기 · 저장 (`WikiTextarea`의 `toolbar` prop). 메모마다 "p.98 · 어제 22:10" → 본문(15px) → 태그 칩 → 🔗연결/공유/수정/삭제 → 연결된 메모·같은 태그 메모. 저장 시 `source`를 지정하지 않으므로 DB 기본값 `'book'`이 들어가고, 저장 직후 `autoTag([id])`로 태그를 붙인다. 수정 모드에서 태그를 직접 고칠 수 있다(띄어쓰기 구분, 비우면 `{}`).
 - **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모 / 🕸️ 연결 지도" 세 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정(태그 포함)/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
+- **`RecordTab.tsx`** — 기록 탭(📔). 세그먼트 `[하루 기록] [타임라인] [회고]`. 일기는 `reading_notes`의 `source='journal'` 행이라 `useNoteGraph`로 메모와 같이 불러오고(태그·[[링크]]·연결 지도 공용), 독서 기록·책·칭호는 AppShell이 가진 `logs`/`books`/`character.titles`를 props로 받는다(따로 조회 안 함). 컴포넌트는 `src/components/record/`, 계산은 `src/lib/journal.ts`(날짜·기분·메모 종류 헬퍼)와 `src/lib/record/`(`timeline.ts`, `weekly.ts`, `review-ai.ts`).
+  - **하루 기록** (`JournalEditor`): 날짜 ‹ ›·날짜 선택(미래 불가), 기분 5단계(`MOODS`, 선택), 본문(`WikiTextarea`), 저장/삭제. 하루에 하나. 쓰는 중인 내용은 계정·날짜별로 `localStorage`(`bq-journal-draft:{계정 id}:{날짜}` — 같은 브라우저의 다른 계정에 보이지 않게)에 임시 저장돼 날짜·탭을 옮기거나 앱을 다시 열어도 남는다(저장·삭제 시 지움). 저장 요청이 끝나기 전에 더 쓴 글자는 `latest` ref로 비교해 초안으로 남기고, UPDATE가 0행이면(다른 기기에서 삭제됨) 초안을 남긴 채 새 기록으로 다시 연다. RecordTab이 `key={날짜|일기 id}`로 그려서 날짜가 바뀌면 편집 상태를 새로 시작한다. 본문을 고쳐 저장하면 `tags`를 NULL로 비우고 `autoTag([id], true)`로 다시 붙인다. **일기는 EXP·골드를 주지 않는다** — `handleStatChange`가 `last_read_date`를 오늘로 바꿔 독서 스트릭 의미가 깨지기 때문(보상을 넣으려면 별도 콜백으로).
+  - **과거의 나 만나기** (`PastMe`, `pastMoments`): 고른 날짜의 n년 전(최대 5년)·한 달 전·일주일 전 같은 날의 일기·독서·메모·완독. 하나도 없으면 14일 넘은 일기·메모 하나를 날짜 시드로(`randomPastNote`, 같은 날엔 같은 기록). 그날 일기에 태그가 있으면 "이어지는 예전 기록"(같은 태그, `tagRelated`).
+  - **타임라인** (`TimelineView`, `buildTimeline`): 날짜별 일기(`record_date`)·독서 기록(`reading_logs.date`, 책별 합계)·메모(`created_at`의 로컬 날짜)·완독(`completed_at`)·칭호(`unlocked_at`). 기록 있는 날만 14일씩 "더 보기", 필터 칩(전체/일기/독서/메모), 하루 메모는 3개까지 보이고 나머지는 펼친다. 위에 기분 달력(월 이동·접기) — 칸을 누르면 그날 하루 기록으로 이동. 완독을 해제하면 `completed_at`이 사라져 타임라인에서도 빠진다(이력 따로 없음).
+  - **회고** (`WeeklyReviewView`): 주(월~일) 이동. 숫자 요약(쪽수·읽은 날·완독·일기 쓴 날·메모·기분 흐름·자주 나온 태그)은 화면에서 `buildWeekFacts`로 바로 계산(AI 없음). AI 회고는 **버튼을 눌렀을 때만** `/api/review/weekly`로 만들고 `weekly_reviews`에 저장해 다시 볼 때는 DB에서 읽기만 한다.
+  - **일기 개인정보 규칙**: ① DB CHECK로 `is_public=false` 고정 (+ 공개 읽기 정책이 있는 DB라면 거기서도 제외) ② 커넥터 함수가 일기를 검색·연결하지 못함(연결 개수에도 안 셈) ③ 일기를 가리키는 `[[링크]]` 라벨은 본문이 아니라 날짜만(`makeWikiToken` — 본문 앞부분이 공개 메모·커넥터가 읽는 메모에 복사되지 않게) ④ "일기 본문도 AI에 보내기" 설정은 **계정 설정 `users.journal_ai`**(기본 켜짐, `src/lib/journal-settings.ts`의 `fetchJournalAi`/`saveJournalAi`, 화면에서는 `useNoteGraph`가 메모와 함께 읽어 `journalAi`/`setJournalAi`로 내려 준다)다. 끄면 일기는 자동 태그에서 빠지고 회고에는 일기 본문·일기에서 나온 태그 없이 기분·숫자만 보낸다. **두 API(`/api/notes/tags`, `/api/review/weekly`)가 이 값을 서버에서 직접 다시 확인**하므로 화면이 보낸 값만 믿지 않는다(다른 기기에서 껐을 수 있다). 읽지 못하면 꺼짐으로 본다. ⑤ 일기의 태그는 다른 메모의 태그 후보(AI에 보내는 "이미 쓰는 태그")에 넣지 않는다. **새로 메모를 읽는 커넥터 함수·API를 만들 때는 `source <> 'journal'`을 빼먹지 말 것.**
+  - NotesTab의 책 메모/외부 메모 목록에는 일기가 섞이지 않는다(`source === "book"` / `"external"`로 가른다 — `!== "external"`로 가르면 일기가 책 메모로 들어간다). 태그 검색·같은 태그 메모·연결 지도(달빛색 별 `journalNote`, 이름표는 "12/22 일기")·메모 잇기 창(📔 일기 필터)에는 나온다. 메모 종류 아이콘은 `noteIcon()`(📖/📥/📔)을 쓴다.
   - **검색**(본문·책 제목·태그, 입력 즉시) + **책별 필터 칩**(메모 있는 책만, 책 메모 섹션) + **연결 태그 칩**(메모 2개 이상이 가진 태그만). `#태그`로 검색하거나 태그 칩을 누르면 책 메모·외부 메모를 가리지 않고 그 태그 메모를 모아 보여 준다. 결과가 없으면 "검색 초기화".
   - **🌱 그때의 내 생각**: 14일 넘은 메모 중 하나를 날짜 시드로 골라 맨 위에 보여 준다(같은 날엔 같은 메모, 검색·필터 중엔 숨김). 누르면 메모 상세.
   - 카드: 책 제목(초록, 외부는 주황 출처) + p. → 본문 15px → 태그 칩 → 날짜·버튼 → `LinkedNotes`(카드 안 카드 대신 왼쪽 세로줄: 초록=직접 연결, 금색=같은 태그).
-- **연결 지도** (`src/components/notes/NoteGraphView.tsx`, 배치는 `src/lib/note-graph-layout.ts`) — 책(회색 큰 점) 주위에 그 책 메모(초록)가 점선으로 모이고, 외부 메모는 주황, 직접 연결(`note_links`)은 진한 실선. 연결이 0개여도 구조가 보이도록 책 묶음을 넣었다. "연결된 메모만" 필터, 점 탭 → 아래 카드 + "🔗 연결"(LinkPickerModal). 끌기=이동, 두 손가락/휠=확대, ＋/－/⤢ 버튼.
+- **연결 지도** (`src/components/notes/NoteGraphView.tsx`) — "숲속 밤하늘의 별자리". 라이트·다크 모두 지도 안은 밤하늘(방사형 그라데이션 + 고정 시드 먼지별, 일부만 CSS로 반짝임). 책=금백색 기준별, 책 메모=민트 별, 외부 메모=살구색 별(연결이 많을수록 큼). 직접 연결=가는 빛의 실선, 같은 태그=금빛 점선, 같은 책 묶음=희미한 파선. 연결이 0개여도 구조가 보이도록 책 묶음을 넣었다.
+  - **Canvas 2D**로 그린다 (`src/lib/note-graph-scene.ts`의 `ConstellationScene`). SVG blur 필터는 iOS에서 느려서 안 쓰고, 빛 번짐은 색별 작은 캔버스를 `drawImage`로 재사용한다. `requestAnimationFrame`은 움직일 게 있을 때만 돌고 가만히 있으면 멈춘다. HiDPI는 2배까지. 글자·선 두께는 화면 px 고정.
+  - 배치·물리는 `src/lib/note-graph-layout.ts`의 `buildNoteGraph` (d3-force, 멈춘 시뮬레이션을 돌려준다). 처음 열거나 필터를 바꾸면 300틱으로 자리를 다 잡은 뒤 가운데부터 별이 켜지고 선이 그어진다. 보는 중에 데이터가 바뀌면(자동 태그 도착 등) 이전 위치를 이어받아 물리로 부드럽게 자리 잡는다(새 점은 자기 책·이웃 옆에서 시작).
+  - 조작: 빈 곳 끌기=이동, 별 위(12px 안)에서 끌기=별 당기기(이웃이 따라옴, 놓으면 제자리로), 두 손가락/휠=확대, 탭(22px 안 가장 가까운 별)=선택 → 별과 이웃만 밝게·이어진 선을 따라 빛이 한 번 지나감·주변 별자리가 보이게 카메라 이동. 빈 하늘 탭=전체로. 마우스를 올리면 이웃이 밝아진다. 이름표는 우선순위(선택>초점>메모 많은 책>메모)대로 겹치지 않게만 그리고, 메모 이름표는 2.2배 이상 확대하거나 초점 안일 때만.
+  - 아래 카드의 #태그를 누르면 그 태그의 별만 밝게("태그 별자리", 왼쪽 위 칩 ✕로 끔). "연결된 메모만 (N)"의 N은 이어진 **메모 수**. `prefers-reduced-motion`이면 연출·물리 없이 바로 보인다.
   - 배치는 `d3-force`를 **그리기 전에 300틱 돌린 정적 배치**다(애니메이션 없음, 같은 데이터면 같은 모양). 점 끌어 옮기기는 없다.
   - 글자는 확대 배율·화면 폭과 상관없이 화면 px로 고정(`unitsPerPx`를 ResizeObserver로 측정)하고, 배경색 테두리(`paint-order: stroke`)로 점 위에서도 읽히게 한다. 화면 맞춤 경계에 책 이름 폭(`LABEL_UNITS_PER_CHAR`)을 넣어 가장자리 이름이 잘리지 않게 한다.
   - 휠 리스너는 passive가 아니어야 해서 `addEventListener`로 직접 등록한다. 빈 상태에서는 svg가 사라지므로 `hasNodes`에 의존해 다시 등록한다.
-- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·`linkWikiTargets`·`notesMentioning`·출처 라벨·`friendlyNoteDate`), `src/lib/wikilinks.ts`([[링크]] 파싱), `src/lib/tags.ts`(태그), `src/components/notes/`(`useNoteGraph` 훅 — `notes`/`links`/`linkMap`/`noteById`/`refIndex`/`tagIndex`/`taggingIds`/`autoTag`, `LinkPickerModal`, `LinkedNotes`, `TagChips`, `WikiTextarea`, `NoteText`, `NoteDetailModal`). NotesTab과 MemoModal이 함께 쓴다.
+- **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·`linkWikiTargets`·`notesMentioning`·출처 라벨·`friendlyNoteDate`), `src/lib/wikilinks.ts`([[링크]] 파싱), `src/lib/tags.ts`(태그), `src/components/notes/`(`useNoteGraph` 훅 — `notes`/`links`/`linkMap`/`noteById`/`refIndex`/`tagIndex`/`taggingIds`/`autoTag`, `LinkPickerModal`, `LinkedNotes`, `TagChips`, `WikiTextarea`, `NoteText`, `NoteDetailModal`). NotesTab과 MemoModal이 함께 쓴다. `fetchNoteGraph`는 메모·링크를 1,000행씩 끝까지 나눠 읽는다(Supabase는 한 번에 1,000행까지만 돌려준다 — 한 번에 읽으면 기록이 쌓였을 때 오래된 메모·일기가 조용히 빠진다).
 - **태그·태그 연결** (`src/lib/tags.ts`, 순수 함수)
   - 메모의 태그 = `tags` 칸(AI 자동/직접 수정) ∪ 본문 속 `#해시태그`(직접 쓴 것, mcp-worker 커넥터가 마지막 줄에 붙인 `#태그`). `noteTags()`로 합쳐 읽는다. 너무 일반적인 태그(독서·메모·생각…)는 `STOP_TAGS`로 버린다.
-  - **자동 태그**: `/api/notes/tags`(아래 API 참고). 새 메모 저장 직후 `autoTag([id])`, 그리고 노트 화면·메모 창을 열 때 `tags`가 NULL인 메모를 최근 것부터 6개씩 채운다(커넥터로 들어온 메모도 여기서 태그가 생긴다). 한 페이지(새로고침 전)에서 채우기는 최대 36개, 한 묶음이 하나도 못 채우면 멈춘다. 같은 페이지에서 한 메모는 한 번만 요청하고, 503(AI 없음·태그 칸 없음·무료 한도 소진)이면 그 페이지에서는 더 요청하지 않는다. 결과는 전체를 다시 불러오지 않고 해당 메모의 `tags`만 바꿔 넣는다.
+  - **자동 태그**: `/api/notes/tags`(아래 API 참고). 새 메모 저장 직후 `autoTag([id])`, 그리고 노트 화면·메모 창을 열 때 `tags`가 NULL인 메모를 최근 것부터 4개씩 채운다(커넥터로 들어온 메모도 여기서 태그가 생긴다). 한 페이지(새로고침 전)에서 채우기는 최대 36개, 한 묶음이 하나도 못 채우면 멈춘다. 같은 페이지에서 한 메모는 한 번만 요청하고, 503(AI 없음·태그 칸 없음·무료 한도 소진)이면 그 페이지에서는 더 요청하지 않는다. 결과는 전체를 다시 불러오지 않고 해당 메모의 `tags`만 바꿔 넣는다.
   - 수정 화면에서 태그 입력을 건드리지 않으면 `tags`를 보내지 않는다(아직 NULL이면 AI가 채우도록). 태그를 고치면 그 값으로 저장되고 AI가 덮어쓰지 않는다. 비교 기준은 수정을 시작할 때의 태그다(수정 중에 AI 태그가 도착해도 지우지 않게). 나만→공개로 바꾸면서 태그를 직접 정하지 않으면 `tags`를 NULL로 비우고 공개 후보로 다시 만든다(`autoTag(ids, retry=true)`).
   - 태그 칩·`#태그` 검색은 있는 태그와 똑같으면 정확히 일치(칩 숫자와 결과 수가 같게), 입력 중인 앞부분이면 포함 검색.
   - **태그 연결은 저장하지 않고 계산**한다 — `tagRelated()`(겹치는 태그 많은 순, 직접 연결은 뺌)로 카드·메모 상세의 "🏷 같은 태그 메모", `tagEdges()`(태그마다 메모를 시간순으로 한 줄로 이음 → 메모가 많아도 선이 폭발하지 않음)로 연결 지도의 금색 점선. 태그를 고치면 연결도 저절로 바뀐다. `note_links`(직접 연결)와 별개.
@@ -258,7 +272,8 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
   - 공식 MCP SDK는 쓰지 않는다 — express/hono/ajv를 끌고 오고 ajv의 `new Function`은 Workers에서 막힌다.
   - Claude는 Anthropic 클라우드에서 접속하므로 공개 HTTPS 주소(배포 URL)가 있어야 연결된다. localhost로는 Claude 연결 불가 — 로컬 검증은 curl로 한다.
 
-- **`/api/notes/tags`** — 메모 자동 태그. POST `{ ids }`(최대 10, 로그인 쿠키 필요, 본인 메모만) → Cloudflare Workers AI(`env.AI`, `wrangler.jsonc`의 `ai` 바인딩, 키 없음)로 태그 1~3개를 만들어 `reading_notes.tags`에 저장. 사용자의 기존 태그 목록을 함께 넘겨 같은 뜻이면 기존 태그를 다시 쓰게 한다(그래야 메모가 같은 태그로 이어진다). 모델은 `MODELS` 순서대로 시도(Gemma 4 → Llama 3.3; 시간 초과·한도 소진이면 다음 모델로 넘어가지 않음), 모두 실패하면 저장 안 함(NULL로 남아 다음에 다시). **`tags`가 NULL인 메모만 처리하고 저장도 "아직 NULL일 때만"** 한다 — 직접 고친 태그를 덮어쓰지 않고, 반복 요청에 AI를 다시 부르지 않는다. 공개 메모에는 공개 메모에 쓴 태그만 후보로 준다(공개 메모 행은 누구나 읽을 수 있음). 12자 미만 메모는 AI 없이 `{}`. 태그 칸이 없거나(42703) 로컬 `next dev`(AI 바인딩 없음)거나 무료 한도(하루 10,000 neurons)를 다 쓰면 503 — 요금은 없다. 사용자별 호출 제한은 없다(개인 앱 규모 기준).
+- **`/api/notes/tags`** — 메모 자동 태그. POST `{ ids }`(최대 10, 로그인 쿠키 필요, 본인 메모만) → Cloudflare Workers AI(`env.AI`, `wrangler.jsonc`의 `ai` 바인딩, 키 없음)로 태그 1~3개를 만들어 `reading_notes.tags`에 저장. 사용자의 기존 태그 목록을 함께 넘겨 같은 뜻이면 기존 태그를 다시 쓰게 한다(그래야 메모가 같은 태그로 이어진다). 모델은 `MODELS` 순서대로 시도(Gemma 4 → Llama 3.3; 시간 초과·한도 소진이면 다음 모델로 넘어가지 않음), 모두 실패하면 저장 안 함(NULL로 남아 다음에 다시). **`tags`가 NULL인 메모만 처리하고 저장도 "아직 NULL일 때만"** 한다 — 직접 고친 태그를 덮어쓰지 않고, 반복 요청에 AI를 다시 부르지 않는다. 공개 메모에는 공개 메모에 쓴 태그만 후보로 준다(공개 메모 행은 누구나 읽을 수 있음). 12자 미만 메모는 AI 없이 `{}`. **AI는 메모 하나씩 차례로 부른다** — Workers AI는 같은 계정 요청을 줄 세워 처리해서 6개를 동시에 부르면 뒤쪽이 12초 안에 못 끝나 시간 초과됐다(운영에서 확인, 시간 초과돼도 추론은 끝까지 돌아 한도만 씀). 한 번 시간 제한 20초(`AI_TIMEOUT_MS`). 요청 시작부터 45초(`REQUEST_BUDGET_MS`)가 지나면 새 메모는 시작하지 않고, AI 호출은 75초(`REQUEST_HARD_LIMIT_MS`)를 넘지 않게 잘라 부른다(두 번째 모델 포함) — Cloudflare 약 100초 응답 제한 안에 끝내기 위해. 걸린 시간은 `wrangler tail`의 `[tags] … ok Nms` 로그로 볼 수 있다. 태그 칸이 없거나(42703) 로컬 `next dev`(AI 바인딩 없음)거나 무료 한도(하루 10,000 neurons)를 다 쓰면 503 — 요금은 없다. 사용자별 호출 제한은 없다(개인 앱 규모 기준). 일기(`source='journal'`)는 `users.journal_ai`가 켜져 있을 때만 처리하고(서버가 직접 확인), 일기의 태그는 "이미 쓰는 태그" 후보에서 뺀다. 태그를 저장하기 직전에 본문을 다시 읽어, AI를 기다리는 사이 본문이 바뀌었으면 결과를 버린다(예전 본문의 태그가 붙지 않게).
+- **`/api/review/weekly`** — AI 주간 회고. POST `{ weekStart(월요일 YYYY-MM-DD), tz?, includeJournal? }`(로그인 쿠키 필요) → 그 주의 일기·메모·독서 기록·완독을 읽어 숫자는 서버가 계산하고(`buildWeekFacts`) 문장만 Workers AI에 맡긴 뒤 `weekly_reviews`에 upsert → `{ review }`. 프롬프트·답 검증은 `src/lib/record/review-ai.ts`(일기 500자·합계 3,500자, 메모 12개×160자로 잘라 보냄. 답은 JSON만 꺼내 길이·날짜 범위를 맞추고, 못 쓰는 답(요약 20자 미만, 하이라이트·제안이 모두 빔 등)이면 저장하지 않아 기존 회고가 남는다. 기분 기록이 2일 미만이면 `moodTrend`는 null). **무료 한도 지키기**: AI를 부르기 직전에 DB 함수 `reserve_weekly_review(p_week_start)`로 사용 횟수를 먼저 적는다 — 사용자별로 줄을 세워(advisory lock) 확인하므로 두 창에서 동시에 눌러도 새지 않고, 실패한 시도도 센다. 같은 주는 만든 지 30분 안에 다시 못 만들고(`cooldown`), 같은 주를 1분 안에 또 누르면 거절(`busy`), 24시간에 6번까지(`daily`) — 모두 429. 함수 호출이 실패하면 AI를 부르지 않는다(503). 한도 숫자(30분·6번)는 SQL 함수 안에 있으니 바꿀 땐 함수와 라우트의 `COOLDOWN_MS`, 화면(`WeeklyReviewView`)의 `COOLDOWN_MS`를 같이 바꿀 것. 기록이 2개 미만인 주는 AI를 부르지 않고 횟수도 쓰지 않는다(400), 한도 오류면 다음 모델도 부르지 않는다(429). 한 번에 AI 1회(실패 시 다음 모델 1회), 호출당 30초·요청 전체 70초 제한. 미래 주·월요일이 아닌 날짜는 400. "오늘"과 메모 날짜는 브라우저가 보낸 시간대(`tz`, 기본 Asia/Seoul)로 계산한다(Workers는 UTC). 로컬 `next dev`는 AI 바인딩이 없어 503. AI 공용 헬퍼(`getAi`·`responseText`·`withTimeout`·`isQuotaError`·`AI_MODELS`)는 `src/lib/workers-ai.ts`.
 - **`/api/books/search`** — 카카오 책 검색 API 프록시. `KAKAO_REST_API_KEY`를 서버에서만 사용. `?q=검색어&size=10` 쿼리 파라미터.
 - **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 국립중앙도서관 페이지 수를 병렬 조회해 `{ data, official_pages }` 반환. `source=community|nl`이면 한쪽만 조회한다. 국립중앙도서관 시간 제한은 8초(`TIMEOUT_MS`, 4초일 때 운영에서 자주 시간 초과) (조회는 `src/lib/nl-isbn.ts`의 `fetchNlPageCount`, ISBN 서지정보 API `seoji/SearchApi.do`의 `PAGE` 필드를 `parseNlPage`로 숫자 변환, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
 
@@ -278,7 +293,7 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
   - 측정한 득실: Worker→Supabase 한 번이 LAX 실행 약 0.18초 → 서울 실행 약 0.025초. 대신 미국에 도착한 요청을 서울로 넘기는 데 요청마다 약 0.17초가 더 든다. 그래서 DB를 안 부르는 요청(`/login` 등)은 느려지고, 1번이면 비슷하고, 2번 이상(앱을 1시간 넘게 쉬었다 열 때: 토큰 갱신 + 6개 조회)부터 빨라진다. `page.tsx`에서 조회를 동시에 보내는 것이 그래서 중요하다.
   - 사용자↔Cloudflare 구간(연결 맺기 약 0.4초)은 코드로 못 줄인다. 서울로 연결되는 주소(예: pages.dev 앞단)가 필요하다.
 - 시간 기록 로그: 첫 화면(`/`) 요청마다 `[perf mw]`(미들웨어 로그인 확인 ms·`cookiesUpdated` 세션 쿠키를 새로 썼는지(갱신 또는 삭제)·로그인 여부)가, 로그인된 요청이면 `[perf /]`(`page.tsx`: 쿼리별 ms·책/기록 개수·UTF-8 KB)도 한 줄씩 남는다. 사용자 정보는 없다. `npx wrangler tail bookquest --format json`으로 실시간 확인. 2026-12-21 측정: 서버 0.09~0.36초, 로그인 확인 0ms, 6개 조회 46~240ms(처음 연결일 때 가장 느림).
-- Workers AI: `wrangler.jsonc`의 `ai` 바인딩(`AI`) — 메모 자동 태그 전용(`/api/notes/tags`).
+- Workers AI: `wrangler.jsonc`의 `ai` 바인딩(`AI`) — 메모 자동 태그(`/api/notes/tags`)와 AI 주간 회고(`/api/review/weekly`)가 같은 무료 한도(계정 전체 하루 10,000 neurons, 한국 시간 오전 9시 초기화)를 나눠 쓴다.
 - 로그: `wrangler.jsonc`의 `observability`가 켜져 있어 대시보드 Worker → Observability에서 요청·오류 로그를 볼 수 있다.
 - 로컬 확인: `npm run preview`(8787) 또는 `.claude/launch.json`의 "Cloudflare Workers Preview"(3000 — Supabase 허용 목록에 있는 포트라 Google 로그인까지 된다). 배포 관련 변경은 **반드시 이걸로 먼저 확인**한다 (`next dev`는 Workers 런타임이 아니다).
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요

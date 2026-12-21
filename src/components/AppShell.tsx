@@ -40,11 +40,13 @@ import type {
 // 탭을 누를 때는 기다리지 않게 한다.
 const loadStatsTab = () => import("@/components/tabs/StatsTab");
 const loadNotesTab = () => import("@/components/tabs/NotesTab");
+const loadRecordTab = () => import("@/components/tabs/RecordTab");
 function TabLoading() {
   return <div className="h-40 rounded-2xl bg-white/60 dark:bg-white/5 animate-pulse" />;
 }
 const StatsTab = dynamic(() => loadStatsTab().then((m) => m.StatsTab), { loading: TabLoading });
 const NotesTab = dynamic(() => loadNotesTab().then((m) => m.NotesTab), { loading: TabLoading });
+const RecordTab = dynamic(() => loadRecordTab().then((m) => m.RecordTab), { loading: TabLoading });
 
 interface Props {
   initialCharacter: CharacterData;
@@ -71,6 +73,7 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId, 
       // 미리 받기는 실패해도 괜찮다(오프라인·배포 직후 등) — 탭을 열 때 다시 받는다
       loadStatsTab().catch(() => {});
       loadNotesTab().catch(() => {});
+      loadRecordTab().catch(() => {});
     }, 2000);
     return () => clearTimeout(timer);
   }, []);
@@ -366,6 +369,9 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId, 
                 bookNotes={notes}
               />
             </div>
+          )}
+          {activeTab === "record" && (
+            <RecordTab userId={userId} books={books} logs={logs} titles={character.titles} />
           )}
           {activeTab === "notes" && (
             <NotesTab userId={userId} books={books} />

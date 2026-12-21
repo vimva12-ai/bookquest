@@ -31,6 +31,7 @@ export interface UserProfile {
   streak: number;
   last_read_date: string | null;
   created_at: string;
+  journal_ai?: boolean; // 일기 본문을 AI(자동 태그·주간 회고)에 보낼지 — 계정 설정 (journal 마이그레이션 전에는 없음)
 }
 
 export interface UserStats {
@@ -101,8 +102,9 @@ export interface UserTitle {
   unlocked_at: string;
 }
 
-// 메모 출처: 'book' = 책 정보(MemoModal)에서 작성, 'external' = 외부 앱·노트 탭에서 추가
-export type NoteSource = "book" | "external";
+// 메모 출처: 'book' = 책 정보(MemoModal)에서 작성, 'external' = 외부 앱·노트 탭에서 추가,
+// 'journal' = 기록 탭의 하루 기록(일기). 일기는 비공개 고정 + 커넥터에서 보이지 않는다 (supabase-migration-journal.sql)
+export type NoteSource = "book" | "external" | "journal";
 
 export interface ReadingNote {
   id: string;
@@ -115,7 +117,29 @@ export interface ReadingNote {
   source_app: string | null; // 외부 메모를 보낸 앱 ('manual' | 'claude' | 'pickle' | ...)
   // 자동/직접 태그 (# 없이). supabase-migration-book-memo-tags.sql 적용 전에는 칸이 없어 undefined
   tags?: string[] | null;
+  // 일기만: 그 일기의 날짜(로컬 YYYY-MM-DD)와 기분 1~5. supabase-migration-journal.sql 적용 전에는 칸이 없어 undefined
+  record_date?: string | null;
+  mood?: number | null;
   created_at: string;
+}
+
+// AI 주간 회고 (weekly_reviews). 주(월요일 시작)마다 1개
+export interface WeeklyReviewContent {
+  summary: string;
+  highlights: { date: string | null; text: string }[];
+  moodTrend: string | null;
+  keywords: string[];
+  suggestion: string;
+}
+
+export interface WeeklyReview {
+  user_id: string;
+  week_start: string;
+  content: WeeklyReviewContent;
+  facts: unknown;
+  model: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 // 메모 간 링크 (방향 없음). 항상 note_a < note_b 순서로 저장

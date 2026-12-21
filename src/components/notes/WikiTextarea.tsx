@@ -9,6 +9,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { findWikiQuery, makeWikiToken, plainNoteText } from "@/lib/wikilinks";
 import { noteOriginLabel } from "@/lib/notes";
 import type { ReadingNote } from "@/types/database";
+import { noteIcon } from "@/lib/journal";
 
 interface Props {
   value: string;
@@ -159,7 +160,7 @@ export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId,
                 }`}
               >
                 <span className="block text-[10px] text-gray-400 dark:text-gray-500 truncate">
-                  {n.source === "external" ? "📥" : "📖"} {noteOriginLabel(n, bookTitleById)}
+                  {noteIcon(n)} {noteOriginLabel(n, bookTitleById)}
                 </span>
                 <span className="text-xs text-gray-700 dark:text-gray-300 line-clamp-1 break-all">
                   {plainNoteText(n.content)}

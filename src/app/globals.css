@@ -51,3 +51,13 @@ body {
 
 /* 픽셀아트 이미지 선명하게 렌더링 */
 .pixel-art { image-rendering: pixelated; image-rendering: crisp-edges; }
+
+/* 연결 지도 밤하늘의 반짝이는 먼지별 (움직임 줄이기 설정이면 멈춤) */
+@keyframes bq-twinkle {
+  0%, 100% { opacity: var(--bq-o, 0.15); }
+  50% { opacity: 0.55; }
+}
+.bq-twinkle { animation: bq-twinkle 6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .bq-twinkle { animation: none; }
+}

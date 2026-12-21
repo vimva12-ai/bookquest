@@ -73,14 +73,15 @@ export function NotesTab({ userId, books }: Props) {
   const tagQuery = q.startsWith("#") ? q.slice(1).trim() : "";
   const textQuery = tagQuery ? "" : q.toLowerCase();
 
-  const bookNotes = notes.filter((n) => n.source !== "external");
+  // 일기(source='journal')는 기록 탭에서 다룬다. 여기서는 태그 검색·같은 태그 메모·연결 지도에만 섞여 나온다
+  const bookNotes = notes.filter((n) => n.source === "book");
   const externalNotes = notes.filter((n) => n.source === "external");
   const pickerNote = pickerNoteId ? noteById.get(pickerNoteId) : undefined;
 
   // 메모가 있는 책 (최근 메모 순) — 책별 필터 칩
   const booksWithNotes = useMemo(() => {
     const m = new Map<string, number>();
-    for (const n of notes) if (n.source !== "external" && n.book_id) m.set(n.book_id, (m.get(n.book_id) ?? 0) + 1);
+    for (const n of notes) if (n.source === "book" && n.book_id) m.set(n.book_id, (m.get(n.book_id) ?? 0) + 1);
     return [...m.entries()].map(([id, count]) => ({ id, count, title: bookTitleById.get(id) ?? "삭제된 책" }));
   }, [notes, bookTitleById]);
 
@@ -113,7 +114,9 @@ export function NotesTab({ userId, books }: Props) {
   // 🌱 그때의 내 생각
   const today = toLocalDateStr();
   const throwback = useMemo(() => {
-    const old = notes.filter((n) => daysSince(n.created_at, today) >= LOOKBACK_MIN_DAYS && plainNoteText(n.content).trim());
+    const old = notes.filter(
+      (n) => n.source !== "journal" && daysSince(n.created_at, today) >= LOOKBACK_MIN_DAYS && plainNoteText(n.content).trim()
+    );
     if (old.length === 0) return null;
     const pick = [...old].sort((a, b) => a.id.localeCompare(b.id))[dateSeed(today) % old.length];
     return { note: pick, days: daysSince(pick.created_at, today) };
@@ -212,8 +215,11 @@ export function NotesTab({ userId, books }: Props) {
 
   function renderCard(note: ReadingNote) {
     const isExternal = note.source === "external";
+    const isJournalNote = note.source === "journal"; // 태그 검색에서만 보인다. 수정은 기록 탭에서
     const linkedIds = linkMap.get(note.id);
-    const title = isExternal
+    const title = isJournalNote
+      ? `📔 ${noteOriginLabel(note, bookTitleById)}`
+      : isExternal
       ? `📥 ${sourceAppLabel(note.source_app)}`
       : `📖 ${(note.book_id && bookTitleById.get(note.book_id)) || "삭제된 책"}`;
     return (
@@ -221,7 +227,11 @@ export function NotesTab({ userId, books }: Props) {
         <div className="flex items-center justify-between gap-2">
           <span
             className={`text-sm font-semibold truncate ${
-              isExternal ? "text-[#B0652A] dark:text-[#E0A060]" : "text-[#3D5A3E] dark:text-[#6BA368]"
+              isJournalNote
+                ? "text-[#5566A8] dark:text-[#A9B8F0]"
+                : isExternal
+                ? "text-[#B0652A] dark:text-[#E0A060]"
+                : "text-[#3D5A3E] dark:text-[#6BA368]"
             }`}
           >
             {title}
@@ -450,7 +460,7 @@ export function NotesTab({ userId, books }: Props) {
 
           {tagQuery && (
             <p className="text-[13px] text-gray-600 dark:text-gray-300">
-              <b className="text-[#8A6420] dark:text-[#E0B868]">#{tagQuery}</b> 태그 메모 {visible.length}개 · 책 메모와 외부 메모를 함께 보여 줘요
+              <b className="text-[#8A6420] dark:text-[#E0B868]">#{tagQuery}</b> 태그 메모 {visible.length}개 · 책 메모·외부 메모·일기를 함께 보여 줘요
             </p>
           )}
         </div>

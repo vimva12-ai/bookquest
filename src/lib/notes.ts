@@ -3,6 +3,7 @@
 import type { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { NoteLink, ReadingNote } from "@/types/database";
 import { noteRef, wikiRefs } from "@/lib/wikilinks";
+import { dayLabel } from "@/lib/journal";
 
 type SupabaseBrowser = ReturnType<typeof getSupabaseBrowserClient>;
 
@@ -11,20 +12,40 @@ export interface NoteGraph {
   links: NoteLink[];
 }
 
-// 사용자 메모 전체(책 메모 + 외부 메모)와 링크 전체를 한 번에 조회
+// Supabase는 한 번에 1,000행까지만 돌려준다 → 기록이 그보다 많아져도 오래된 메모·일기가 빠지지 않게 나눠서 끝까지 읽는다
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 20;
+
+async function fetchAllRows<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < MAX_PAGES; i++) {
+    const { data, error } = await page(i * PAGE_SIZE, (i + 1) * PAGE_SIZE - 1);
+    if (error || !data) break;
+    out.push(...(data as T[]));
+    if (data.length < PAGE_SIZE) break;
+  }
+  return out;
+}
+
+// 사용자 메모 전체(책 메모 + 외부 메모 + 일기)와 링크 전체를 조회
 export async function fetchNoteGraph(supabase: SupabaseBrowser, userId: string): Promise<NoteGraph> {
-  const [notesRes, linksRes] = await Promise.all([
-    supabase
-      .from("reading_notes")
-      .select("*")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false }),
-    supabase.from("note_links").select("*").eq("user_id", userId),
+  const [notes, links] = await Promise.all([
+    fetchAllRows<ReadingNote>((from, to) =>
+      supabase
+        .from("reading_notes")
+        .select("*")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, to)
+    ),
+    fetchAllRows<NoteLink>((from, to) =>
+      supabase.from("note_links").select("*").eq("user_id", userId).order("id").range(from, to)
+    ),
   ]);
-  return {
-    notes: (notesRes.data as ReadingNote[]) || [],
-    links: (linksRes.data as NoteLink[]) || [],
-  };
+  return { notes, links };
 }
 
 // DB는 note_a < note_b 순서만 허용 (중복 방지). uuid 소문자 문자열 비교 = Postgres uuid 정렬 순서
@@ -102,8 +123,9 @@ export function sourceAppLabel(app: string | null): string {
   return SOURCE_APP_LABELS[app] ?? app;
 }
 
-// 메모 한 줄 라벨: 책 메모는 "책 제목 · p.12", 외부 메모는 "외부 · 직접 입력"
+// 메모 한 줄 라벨: 책 메모는 "책 제목 · p.12", 외부 메모는 "외부 · 직접 입력", 일기는 "일기 · 12월 22일 (화)"
 export function noteOriginLabel(note: ReadingNote, bookTitleById: Map<string, string>): string {
+  if (note.source === "journal") return note.record_date ? `일기 · ${dayLabel(note.record_date)}` : "일기";
   if (note.source === "external") return `외부 · ${sourceAppLabel(note.source_app)}`;
   const title = (note.book_id && bookTitleById.get(note.book_id)) || "삭제된 책";
   return note.page ? `${title} · p.${note.page}` : title;

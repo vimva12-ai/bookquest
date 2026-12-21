@@ -13,6 +13,7 @@ import { friendlyNoteDate, noteOriginLabel, notesMentioning } from "@/lib/notes"
 import { noteTags, tagRelated } from "@/lib/tags";
 import { noteRef, plainNoteText, wikiRefs } from "@/lib/wikilinks";
 import type { ReadingNote } from "@/types/database";
+import { noteIcon } from "@/lib/journal";
 
 interface Props {
   noteId: string;
@@ -92,7 +93,7 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
               </button>
             )}
             <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-              {note ? `${note.source === "external" ? "📥" : "📖"} ${noteOriginLabel(note, bookTitleById)}` : "메모"}
+              {note ? `${noteIcon(note)} ${noteOriginLabel(note, bookTitleById)}` : "메모"}
             </p>
           </div>
           <button
@@ -149,7 +150,7 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
                     >
                       <span className="flex items-center justify-between gap-2">
                         <span className="text-[10px] text-gray-400 dark:text-gray-500 truncate">
-                          {n.source === "external" ? "📥" : "📖"} {noteOriginLabel(n, bookTitleById)}
+                          {noteIcon(n)} {noteOriginLabel(n, bookTitleById)}
                         </span>
                         <span className="flex-shrink-0 text-[10px] text-[#3D5A3E] dark:text-[#6BA368]">
                           {mentionedHere && "↗ 언급함 "}
@@ -179,7 +180,7 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
                     >
                       <span className="flex items-center justify-between gap-2">
                         <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                          {n.source === "external" ? "📥" : "📖"} {noteOriginLabel(n, bookTitleById)}
+                          {noteIcon(n)} {noteOriginLabel(n, bookTitleById)}
                         </span>
                         <span className="flex-shrink-0 text-[11px] text-[#8A6420] dark:text-[#E0B868]">
                           {shared.map((t) => `#${t}`).join(" ")}
@@ -207,6 +208,7 @@ const R2 = 100;
 const MAX_HOP2 = 24;
 
 function nodeFill(n: ReadingNote) {
+  if (n.source === "journal") return "fill-[#7C8FD0] dark:fill-[#A9B8F0]";
   return n.source === "external" ? "fill-[#D4823A]" : "fill-[#5B8C5A] dark:fill-[#6BA368]";
 }
 

@@ -1,4 +1,4 @@
-// 이 파일이 하는 일: 메모 하나를 다른 메모(책 메모·외부 메모)와 연결/해제하는 선택 모달
+// 이 파일이 하는 일: 메모 하나를 다른 메모(책 메모·외부 메모·일기)와 연결/해제하는 선택 모달
 // MemoModal(z-50) 위에 뜨므로 z-[60]
 "use client";
 
@@ -6,8 +6,9 @@ import { useMemo, useState } from "react";
 import type { ReadingNote } from "@/types/database";
 import { noteOriginLabel } from "@/lib/notes";
 import { plainNoteText } from "@/lib/wikilinks";
+import { noteIcon, noteKind, type NoteKind } from "@/lib/journal";
 
-type Filter = "all" | "book" | "external";
+type Filter = "all" | NoteKind;
 
 interface Props {
   sourceNote: ReadingNote;
@@ -22,6 +23,7 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "전체" },
   { id: "book", label: "📖 책 메모" },
   { id: "external", label: "📥 외부 메모" },
+  { id: "journal", label: "📔 일기" },
 ];
 
 export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, onToggle, onClose }: Props) {
@@ -33,7 +35,7 @@ export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, o
     const q = query.trim().toLowerCase();
     return notes
       .filter((n) => n.id !== sourceNote.id)
-      .filter((n) => filter === "all" || (n.source === "external" ? "external" : "book") === filter)
+      .filter((n) => filter === "all" || noteKind(n) === filter)
       .filter((n) => {
         if (!q) return true;
         const haystack = `${plainNoteText(n.content)} ${noteOriginLabel(n, bookTitleById)}`.toLowerCase();
@@ -87,7 +89,7 @@ export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, o
             placeholder="내용이나 책 제목으로 찾기"
             className="w-full text-sm bg-gray-50 dark:bg-[#1A1F1A] rounded-xl px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-200 placeholder:text-gray-300 dark:placeholder:text-gray-600"
           />
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {FILTERS.map((f) => (
               <button
                 key={f.id}
@@ -125,7 +127,7 @@ export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, o
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[10px] text-gray-400 dark:text-gray-500 truncate">
-                        {n.source === "external" ? "📥" : "📖"} {noteOriginLabel(n, bookTitleById)}
+                        {noteIcon(n)} {noteOriginLabel(n, bookTitleById)}
                       </span>
                       <span
                         className={`text-[10px] flex-shrink-0 font-medium ${

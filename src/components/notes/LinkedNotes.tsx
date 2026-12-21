@@ -9,6 +9,7 @@ import type { ReadingNote } from "@/types/database";
 import { noteOriginLabel } from "@/lib/notes";
 import { plainNoteText } from "@/lib/wikilinks";
 import type { TagRelated } from "@/lib/tags";
+import { noteIcon } from "@/lib/journal";
 
 interface Props {
   linkedIds: Set<string> | undefined;
@@ -45,7 +46,7 @@ export function LinkedNotes({ linkedIds, noteById, bookTitleById, onOpen, tagRel
       >
         <span className="flex items-center justify-between gap-2">
           <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
-            {n.source === "external" ? "📥" : "📖"} {noteOriginLabel(n, bookTitleById)}
+            {noteIcon(n)} {noteOriginLabel(n, bookTitleById)}
           </span>
           {hint && <span className="flex-shrink-0 text-[11px] text-[#8A6420] dark:text-[#E0B868]">{hint}</span>}
         </span>

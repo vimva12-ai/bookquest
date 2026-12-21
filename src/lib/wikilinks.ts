@@ -56,6 +56,11 @@ export function buildRefIndex(notes: ReadingNote[]): Map<string, ReadingNote> {
 
 // 대상 메모를 가리키는 [[ ]] 조각 (뒤에 붙일 공백은 호출하는 쪽에서)
 export function makeWikiToken(target: ReadingNote): string {
+  // 일기는 본문을 다른 메모(공개 메모·커넥터가 읽는 메모일 수 있음)에 옮기지 않도록 날짜만 라벨로 쓴다
+  if (target.source === "journal") {
+    const [, m, d] = (target.record_date ?? "").split("-").map(Number);
+    return `[[${m && d ? `일기 ${m}월 ${d}일` : "일기"}|${noteRef(target.id)}]]`;
+  }
   const one = plainNoteText(target.content).replace(/[[\]|]/g, " ").replace(/\s+/g, " ").trim();
   const label = one.length > LABEL_MAX ? `${one.slice(0, LABEL_MAX).trimEnd()}…` : one || "메모";
   return `[[${label}|${noteRef(target.id)}]]`;
