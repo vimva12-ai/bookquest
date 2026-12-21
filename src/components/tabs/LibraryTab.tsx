@@ -850,7 +850,7 @@ function extractIsbn13(isbnStr: string): string {
 
 // ─── 책 추가 폼 (카카오 검색 + 직접 입력) ────────────────
 function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
-  onAdd: (book: BookFormData) => Promise<void>;
+  onAdd: (book: BookFormData) => Promise<boolean>; // 저장에 성공하면 true (실패하면 입력을 그대로 둔다)
   externalOpen?: boolean;
   onExternalOpened?: () => void;
 }) {
@@ -862,7 +862,8 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
     if (externalOpen) {
       setOpen(true);
       onExternalOpened?.();
-      setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
+      // 폼이 필터 줄 바로 아래에 있으므로, 화면 밖에 있을 때만 살짝 맞춘다
+      setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 100);
     }
   }, [externalOpen, onExternalOpened]);
 
@@ -873,6 +874,20 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
   const [searchFailed, setSearchFailed] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSeqRef = useRef(0); // 취소했거나 더 새 검색이 시작된 뒤 늦게 온 검색 결과 무시
+
+  // 대기 중인 검색(입력 후 0.3초 대기 + 요청 중)을 모두 무효로 만든다
+  function cancelPendingSearch() {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = null;
+    searchSeqRef.current++;
+    setIsSearching(false);
+  }
+
+  // 서재 탭을 떠날 때 남은 검색 대기 타이머 정리
+  useEffect(() => () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+  }, []);
 
   // 폼 필드
   const [title, setTitle] = useState("");
@@ -890,14 +905,16 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
   const [communityInfo, setCommunityInfo] = useState<CommunityBookInfo | null>(null);
   const [officialPages, setOfficialPages] = useState<number | null>(null);
   const [communityLoading, setCommunityLoading] = useState(false);
+  const [officialLoading, setOfficialLoading] = useState(false);
   const selectSeqRef = useRef(0); // 책을 빠르게 바꿔 고를 때 늦게 온 이전 응답 무시
+  const pagesTouchedRef = useRef(false); // 사용자가 쪽수를 직접 정했으면 늦게 온 자동 값으로 덮어쓰지 않음
 
   const [saving, setSaving] = useState(false);
 
   function handleQueryChange(q: string) {
     setQuery(q);
     setSearchFailed(false);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
+    cancelPendingSearch();
     if (q.trim().length < 1) {
       setResults([]);
       setShowDropdown(false);
@@ -907,20 +924,23 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
   }
 
   async function doSearch(q: string) {
+    const seq = ++searchSeqRef.current;
     setIsSearching(true);
     try {
       const res = await fetch(`/api/books/search?q=${encodeURIComponent(q)}&size=10`);
       if (!res.ok) throw new Error();
       const data: { documents?: KakaoBook[]; error?: string } = await res.json();
       if (data.error) throw new Error(data.error);
+      if (seq !== searchSeqRef.current) return;
       setResults(data.documents ?? []);
       setShowDropdown(true);
     } catch {
+      if (seq !== searchSeqRef.current) return;
       setSearchFailed(true);
       setResults([]);
       setShowDropdown(true);
     } finally {
-      setIsSearching(false);
+      if (seq === searchSeqRef.current) setIsSearching(false);
     }
   }
 
@@ -933,33 +953,68 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
 
     const isbn13 = extractIsbn13(book.isbn);
     setIsbn(isbn13);
+    cancelPendingSearch(); // 고른 뒤에 이전 검색 결과가 와서 목록이 다시 열리지 않게
     setShowDropdown(false);
 
     // 페이지 정보 조회: 국립중앙도서관 페이지 수 우선, 없으면 커뮤니티 다수결 값
+    // 두 값을 따로 요청한다 — 커뮤니티 값(빠름)은 바로 채우고, 국립중앙도서관 값(0.5~5초)은 오는 대로 채운다.
+    // 그사이 사용자가 쪽수를 직접 고쳤으면(pagesTouchedRef) 늦게 온 값으로 덮어쓰지 않는다.
     const seq = ++selectSeqRef.current;
+    pagesTouchedRef.current = false;
+    setTotalPages(0); // 이전에 고른 책의 쪽수가 남지 않게 (못 찾으면 직접 입력)
+    setPriorPages(0);
     setCommunityInfo(null);
     setOfficialPages(null);
-    if (isbn13) {
-      setCommunityLoading(true);
-      try {
-        const res = await fetch(`/api/books/page-info?isbn=${encodeURIComponent(isbn13)}`);
-        const { data, official_pages }: { data: CommunityBookInfo | null; official_pages?: number | null } =
-          await res.json();
+    if (!isbn13) {
+      // 이전 책의 조회가 아직 오는 중이었어도 "불러오는 중" 표시가 남지 않게
+      setCommunityLoading(false);
+      setOfficialLoading(false);
+      return;
+    }
+
+    let gotOfficial = false;
+    const url = (source: "community" | "nl") =>
+      `/api/books/page-info?isbn=${encodeURIComponent(isbn13)}&source=${source}`;
+    type PageInfoResponse = { data: CommunityBookInfo | null; official_pages?: number | null };
+
+    setCommunityLoading(true);
+    setOfficialLoading(true);
+
+    const communityTask = fetch(url("community"))
+      .then((res) => res.json() as Promise<PageInfoResponse>)
+      .then(({ data }) => {
         if (seq !== selectSeqRef.current) return;
         setCommunityInfo(data);
-        setOfficialPages(official_pages ?? null);
-        const autoPages = official_pages || data?.total_pages;
-        if (autoPages) setTotalPages(autoPages);
-      } catch {
-        if (seq !== selectSeqRef.current) return;
-        setCommunityInfo(null);
-      } finally {
+        // 국립중앙도서관 값이 먼저 왔으면 그쪽이 우선
+        if (data?.total_pages && !gotOfficial && !pagesTouchedRef.current) setTotalPages(data.total_pages);
+      })
+      .catch(() => {
+        if (seq === selectSeqRef.current) setCommunityInfo(null);
+      })
+      .finally(() => {
         if (seq === selectSeqRef.current) setCommunityLoading(false);
-      }
-    }
+      });
+
+    const officialTask = fetch(url("nl"))
+      .then((res) => res.json() as Promise<PageInfoResponse>)
+      .then(({ official_pages }) => {
+        if (seq !== selectSeqRef.current || !official_pages) return;
+        gotOfficial = true;
+        setOfficialPages(official_pages);
+        if (!pagesTouchedRef.current) setTotalPages(official_pages);
+      })
+      .catch(() => {
+        // 시간 초과·오류 → 커뮤니티 값이나 직접 입력으로
+      })
+      .finally(() => {
+        if (seq === selectSeqRef.current) setOfficialLoading(false);
+      });
+
+    await Promise.all([communityTask, officialTask]);
   }
 
   function handleClearSearch() {
+    cancelPendingSearch();
     setQuery("");
     setResults([]);
     setShowDropdown(false);
@@ -968,43 +1023,42 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!title.trim()) return;
+    // 쪽수가 비어 있으면 저장하지 않는다 (예전에는 1쪽으로 저장되고 커뮤니티에도 공유됐다)
+    if (!title.trim() || saving || !(totalPages >= 1)) return;
     setSaving(true);
-    await onAdd({
-      title: title.trim(),
-      author: author.trim(),
-      total_pages: Math.max(1, totalPages),
-      prior_pages: Math.min(Math.max(0, priorPages), Math.max(1, totalPages) - 1),
-      genre,
-      isbn: isbn || null,
-      publisher: publisher || null,
-      cover_url: coverUrl || null,
-      description: description || null,
-      target_date: targetDate || null,
-    });
-    resetForm();
-    setSaving(false);
+    try {
+      const ok = await onAdd({
+        title: title.trim(),
+        author: author.trim(),
+        total_pages: totalPages,
+        prior_pages: Math.min(Math.max(0, priorPages), totalPages - 1),
+        genre,
+        isbn: isbn || null,
+        publisher: publisher || null,
+        cover_url: coverUrl || null,
+        description: description || null,
+        target_date: targetDate || null,
+      });
+      if (ok) resetForm();
+    } finally {
+      setSaving(false);
+    }
   }
 
   function resetForm() {
-    setTitle(""); setAuthor(""); setTotalPages(300); setPriorPages(0); setGenre("wisdom");
+    setTitle(""); setAuthor(""); setTotalPages(0); setPriorPages(0); setGenre("wisdom");
     setIsbn(""); setPublisher(""); setCoverUrl(""); setDescription(""); setTargetDate("");
     setCommunityInfo(null); setOfficialPages(null); setQuery(""); setResults([]);
     setShowDropdown(false); setSearchFailed(false);
+    setCommunityLoading(false); setOfficialLoading(false);
+    selectSeqRef.current++; // 아직 오는 중인 쪽수 응답은 무시
+    pagesTouchedRef.current = false;
+    cancelPendingSearch();
     setOpen(false);
   }
 
-  if (!open) {
-    return (
-      <button
-        onClick={() => setOpen(true)}
-        className="w-full py-3 border-2 border-dashed border-gray-200 dark:border-gray-700 rounded-2xl text-sm text-gray-400 dark:text-gray-500 hover:border-[#5B8C5A] hover:text-[#3D5A3E] transition-colors flex items-center justify-center gap-2"
-      >
-        <span className="text-lg">+</span>
-        새 책 추가하기
-      </button>
-    );
-  }
+  // 닫혀 있을 때는 아무것도 그리지 않는다 — 서재 맨 위 필터 줄의 "+ 추가" 버튼으로 연다
+  if (!open) return null;
 
   return (
     <form
@@ -1012,6 +1066,8 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
       onSubmit={handleSubmit}
       className="bg-white dark:bg-[#242B24] rounded-2xl p-4 shadow-sm border border-[#D4E4D4] dark:border-[#3D5A3E]/30"
     >
+      {/* 저장하는 동안 폼 전체를 잠근다 — 그사이 고친 내용이 저장 완료 후 초기화로 지워지지 않게 */}
+      <fieldset disabled={saving} className="min-w-0">
       <h3 className="font-semibold text-gray-800 dark:text-gray-100 mb-3">새 책 추가</h3>
 
       {/* ── 검색 바 ── */}
@@ -1142,21 +1198,27 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
               type="number"
               placeholder="전체 페이지"
               min={1}
+              required
               value={totalPages || ""}
               onFocus={(e) => e.target.select()}
-              onChange={(e) => setTotalPages(Number(e.target.value))}
+              onChange={(e) => {
+                pagesTouchedRef.current = true;
+                setTotalPages(Number(e.target.value));
+              }}
               className="flex-1 border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2A3229] rounded-xl px-3 py-2.5 text-sm text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#5B8C5A]"
             />
             <span className="text-sm text-gray-400">페이지</span>
           </div>
 
           {/* 페이지 정보 힌트 (국립중앙도서관 + 커뮤니티) */}
-          {communityLoading && (
+          {(communityLoading || (officialLoading && !officialPages)) && (
             <p className="text-xs text-blue-400 dark:text-blue-300 mt-1.5 pl-1">
-              페이지 정보 불러오는 중...
+              {communityLoading
+                ? "페이지 정보 불러오는 중..."
+                : "📘 국립중앙도서관에서 쪽수 찾는 중… (몇 초 걸려요, 직접 입력해도 돼요)"}
             </p>
           )}
-          {!communityLoading && officialPages && (
+          {officialPages && (
             <div className="mt-1.5 flex items-center justify-between gap-2 bg-[#EEF3EE] dark:bg-[#3D5A3E]/20 border border-[#D4E4D4] dark:border-[#3D5A3E]/40 rounded-lg px-3 py-2 text-xs text-[#3D5A3E] dark:text-[#6BA368]">
               <span>
                 {totalPages === officialPages
@@ -1168,7 +1230,10 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
               {totalPages !== officialPages && (
                 <button
                   type="button"
-                  onClick={() => setTotalPages(officialPages)}
+                  onClick={() => {
+                    pagesTouchedRef.current = true;
+                    setTotalPages(officialPages);
+                  }}
                   className="shrink-0 px-2 py-0.5 rounded-full border border-[#5B8C5A] text-[10px] font-medium hover:bg-[#5B8C5A] hover:text-white transition-colors"
                 >
                   적용
@@ -1176,7 +1241,7 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
               )}
             </div>
           )}
-          {!communityLoading && communityInfo && (
+          {communityInfo && (
             <div className="mt-1.5 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/50 rounded-lg px-3 py-2 text-xs text-blue-700 dark:text-blue-300">
               {renderCommunityHint(communityInfo)}
               {(communityInfo.page_entries.length > 1 ||
@@ -1189,7 +1254,10 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
                       <button
                         key={e.pages}
                         type="button"
-                        onClick={() => setTotalPages(e.pages)}
+                        onClick={() => {
+                          pagesTouchedRef.current = true;
+                          setTotalPages(e.pages);
+                        }}
                         className={`px-2 py-0.5 rounded-full border text-[10px] transition-colors ${
                           totalPages === e.pages
                             ? "bg-blue-600 dark:bg-blue-700 text-white border-blue-600"
@@ -1203,7 +1271,7 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
               )}
             </div>
           )}
-          {!communityLoading && !communityInfo && !officialPages && isbn && (
+          {!communityLoading && !officialLoading && !communityInfo && !officialPages && isbn && (
             <p className="text-xs text-gray-400 dark:text-gray-600 mt-1.5 pl-1">
               페이지 수를 입력해주세요 (책 뒷면에서 확인 가능)
             </p>
@@ -1277,7 +1345,8 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
         <button
           type="button"
           onClick={resetForm}
-          className="flex-1 py-2.5 border border-gray-200 dark:border-gray-700 rounded-xl text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+          disabled={saving} // 저장 중에 취소하고 새로 쓰기 시작하면, 앞 저장이 끝날 때 새 입력이 지워졌다
+          className="flex-1 py-2.5 border border-gray-200 dark:border-gray-700 rounded-xl text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40 transition-colors"
         >
           취소
         </button>
@@ -1289,6 +1358,7 @@ function AddBookForm({ onAdd, externalOpen, onExternalOpened }: {
           {saving ? "추가 중..." : "추가하기"}
         </button>
       </div>
+      </fieldset>
     </form>
   );
 }
@@ -1315,7 +1385,8 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
   const [toast, setToast] = useState("");
   const [addBookOpen, setAddBookOpen] = useState(false);
   const [memoBook, setMemoBook] = useState<Book | null>(null);
-  const [hideComplete, setHideComplete] = useState(false);
+  // 완독 책은 기본으로 숨기고, "완독 책 보기"를 눌렀을 때만 보여 준다 (새로 열면 다시 숨김)
+  const [hideComplete, setHideComplete] = useState(true);
 
   // 토스트 자동 제거
   useEffect(() => {
@@ -1333,13 +1404,13 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
     }
   }
 
-  // 완독 숨김 적용 (전체/읽는 중/읽을 책 필터일 때만, 완독 탭은 제외)
+  // 완독 숨김은 "전체" 필터에서만 적용된다 (읽는 중/읽을 책 필터엔 원래 완독 책이 없고, 완독 탭은 항상 보임)
   const completeCount = books.filter((b) => b.status === "complete").length;
 
   // 필터 적용 + 정렬: 완독↓, 목표일 있는 책↑, 최근 읽은 책↑
   const filtered = books
     .filter((b) => filter === "all" || b.status === filter)
-    .filter((b) => !(hideComplete && filter !== "complete" && b.status === "complete"))
+    .filter((b) => !(hideComplete && filter === "all" && b.status === "complete"))
     .sort((a, b) => {
       // 1) 완독 책은 맨 아래
       if (a.status === "complete" && b.status !== "complete") return 1;
@@ -1365,8 +1436,8 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
   }
 
   // 책 추가
-  async function handleAddBook(data: BookFormData) {
-    await supabase.from("books").insert({
+  async function handleAddBook(data: BookFormData): Promise<boolean> {
+    const { error } = await supabase.from("books").insert({
       user_id: userId,
       title: data.title,
       author: data.author,
@@ -1380,6 +1451,11 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
       description: data.description,
       target_date: data.target_date,
     });
+    if (error) {
+      // 실패하면 커뮤니티 공유도 하지 않고, 입력한 내용은 폼에 그대로 둔다
+      setToast("책을 추가하지 못했어요. 잠시 뒤 다시 눌러 주세요");
+      return false;
+    }
 
     // 커뮤니티 페이지 DB에 기여 (ISBN이 있을 때만)
     if (data.isbn && data.total_pages) {
@@ -1400,6 +1476,7 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
     }
 
     onBooksChange();
+    return true;
   }
 
   // 책 정보 수정
@@ -1538,8 +1615,15 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
         </button>
       </div>
 
-      {/* 완독 숨기기 토글 (완독 책이 있을 때만 표시) */}
-      {completeCount > 0 && filter !== "complete" && (
+      {/* 책 추가 폼 — 필터 줄 바로 아래 (예전에는 목록 맨 아래라 긴 목록을 지나 내려가야 했다) */}
+      <AddBookForm
+        onAdd={handleAddBook}
+        externalOpen={addBookOpen}
+        onExternalOpened={() => setAddBookOpen(false)}
+      />
+
+      {/* 완독 책 보기/숨기기 토글 (완독 책이 있을 때만 표시) */}
+      {completeCount > 0 && filter === "all" && (
         <div className="flex justify-end">
           <button
             onClick={() => setHideComplete((v) => !v)}
@@ -1550,7 +1634,7 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
             }`}
           >
             <span>{hideComplete ? "👁" : "🙈"}</span>
-            <span>{hideComplete ? `완독 보기 (${completeCount})` : `완독 숨기기 (${completeCount})`}</span>
+            <span>{hideComplete ? `완독 책 보기 (${completeCount})` : `완독 책 숨기기 (${completeCount})`}</span>
           </button>
         </div>
       )}
@@ -1560,7 +1644,11 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
         {filtered.length === 0 ? (
           <div className="text-center py-10 text-gray-400 dark:text-gray-600">
             <p className="text-3xl mb-2">📚</p>
-            <p className="text-sm">아직 책이 없습니다</p>
+            <p className="text-sm">
+              {hideComplete && filter === "all" && completeCount > 0
+                ? `읽는 중인 책이 없어요 (완독 책 ${completeCount}권은 숨겨져 있어요)`
+                : "아직 책이 없습니다"}
+            </p>
           </div>
         ) : (
           filtered.map((book) => (
@@ -1568,13 +1656,6 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
           ))
         )}
       </div>
-
-      {/* 책 추가 폼 */}
-      <AddBookForm
-        onAdd={handleAddBook}
-        externalOpen={addBookOpen}
-        onExternalOpened={() => setAddBookOpen(false)}
-      />
 
       {/* 페이지 기록 모달 */}
       {recordingBook && (

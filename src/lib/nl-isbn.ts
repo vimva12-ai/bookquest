@@ -6,7 +6,9 @@
 // API 명세: https://www.nl.go.kr/NL/contents/N31101030500.do (출력 항목 PAGE = 페이지)
 
 const NL_SEOJI_URL = "https://www.nl.go.kr/seoji/SearchApi.do";
-const TIMEOUT_MS = 4000;
+// 검색 응답이 0.5~5초로 들쭉날쭉하다 (2026-12 측정, 한국에서 직접 호출). 책 추가 화면은 이 값을
+// 기다리지 않고 따로 받으므로 넉넉히 기다린다. 4초일 때는 운영에서 자주 시간 초과(null)로 끝났다.
+const TIMEOUT_MS = 8000;
 
 type NlDoc = Record<string, unknown>;
 

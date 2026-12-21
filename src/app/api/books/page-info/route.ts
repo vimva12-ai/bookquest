@@ -9,22 +9,31 @@ interface PageEntry {
 }
 
 // 응답: { data: CommunityBookInfo | null, official_pages: number | null } — official_pages 출처는 국립중앙도서관
+// ?source=community → 커뮤니티 값만 (빠름) / ?source=nl → 국립중앙도서관 값만 (느림, 수 초) / 없음 → 둘 다
+// 국립중앙도서관 검색은 0.5~5초로 들쭉날쭉해서(2026-12 측정), 책 추가 화면은 두 요청을 따로 보내
+// 커뮤니티 값을 먼저 채우고 도서관 값은 오는 대로 채운다.
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const isbn = searchParams.get("isbn");
+  const source = searchParams.get("source");
 
   if (!isbn) {
     return NextResponse.json({ data: null, official_pages: null });
   }
 
-  const supabase = await getSupabaseServerClient();
+  const wantCommunity = source !== "nl";
+  const wantOfficial = source !== "community";
   const [community, officialPages] = await Promise.all([
-    supabase.from("community_book_info").select("*").eq("isbn", isbn).maybeSingle(),
-    fetchNlPageCount(isbn),
+    wantCommunity
+      ? getSupabaseServerClient().then((supabase) =>
+          supabase.from("community_book_info").select("*").eq("isbn", isbn).maybeSingle()
+        )
+      : null,
+    wantOfficial ? fetchNlPageCount(isbn) : null,
   ]);
 
   return NextResponse.json({
-    data: community.error ? null : community.data ?? null,
+    data: community && !community.error ? community.data ?? null : null,
     official_pages: officialPages,
   });
 }

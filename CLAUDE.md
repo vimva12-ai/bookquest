@@ -47,9 +47,9 @@ cd android && ./gradlew assembleRelease  # 안드로이드 APK (JDK 21, ~/Librar
 
 ### 핵심 컴포넌트 역할
 
-- **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 `Promise.all`로 **동시에** 조회하고 없으면 신규 행 생성(`users`를 먼저 만들고 — 나머지가 FK로 참조 — `user_stats`·`user_equipment`는 동시에). `AppShell`에 initialData로 전달. 로그인 확인은 `getClaims()`(아래 속도 규칙). 조회를 하나씩 `await`하는 코드로 되돌리지 말 것 — Worker→Supabase 한 번이 운영에서 약 0.16초라 6번 이어 붙이면 1초가 넘는다. 데이터를 받는 동안 `src/app/loading.tsx`(뼈대 화면)가 먼저 스트리밍된다.
+- **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 `Promise.all`로 **동시에** 조회하고 없으면 신규 행 생성(`users`를 먼저 만들고 — 나머지가 FK로 참조 — `user_stats`·`user_equipment`는 동시에). 만들다 중복 오류(같은 새 사용자의 첫 요청이 동시에 온 경우)로 행을 못 받으면 한 번 다시 읽고, 그래도 없으면 오류를 던진다(빈 캐릭터로 그리지 않음). `AppShell`에 initialData로 전달. 로그인 확인은 `getClaimsSafe()`(아래 middleware 항목). 조회를 하나씩 `await`하는 코드로 되돌리지 말 것 — Worker→Supabase 한 번이 운영에서 약 0.16초라 6번 이어 붙이면 1초가 넘는다. 데이터를 받는 동안 `src/app/loading.tsx`(뼈대 화면)가 먼저 스트리밍된다.
 - **`src/components/AppShell.tsx`** — 유일한 상태 관리 허브. `character`(프로필+스탯+장비+칭호)와 `books`, `logs`를 `useState`로 보관. 탭 전환, EXP/골드 갱신, 스트릭 업데이트, 칭호 자동 해금, 장비 구매 로직이 모두 여기 있다. 각 탭 컴포넌트는 데이터를 props로 받고 game economy mutation은 콜백으로 위임한다. `quests`는 `useMemo`로 날짜 시드 기반 생성 (DB 저장 없음). 메모 목록(`reading_notes`)은 `refreshNotes`로 별도 관리. `forgottenBooks` state에 7일 이상 미열람 중인 reading 상태 책을 저장하고 리마인드 배너를 표시한다 (하루 1회, `localStorage` 키 `'bq-reminder-date'`로 중복 방지).
-- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. 로그인 확인은 `supabase.auth.getClaims()` — 프로젝트가 ES256 비대칭 키를 써서 토큰 서명을 공개키(JWKS, 10분 캐시)로 직접 검증하므로 보통 네트워크 왕복이 없다. `getUser()`는 매번 Supabase Auth 서버에 다녀오므로 미들웨어·`page.tsx`에서 쓰지 않는다(차이: 다른 곳에서 로그아웃시켜도 이미 받은 토큰은 만료(최대 1시간)까지 통과한다. 데이터는 RLS가 같은 토큰으로 다시 막는다). Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5. `BYPASS_PATHS`(`/api/mcp`, `/.well-known/`)는 세션 처리·리다이렉트 없이 그대로 통과시킨다 — Claude 커넥터는 쿠키 없이 Bearer 토큰으로 호출하므로 `/login` 리다이렉트가 끼면 안 된다. `matcher`는 정적 파일·`favicon.ico`·`manifest.webmanifest`를 뺀다 (브라우저가 매니페스트를 쿠키 없이 받아 가서, 리다이렉트되면 설치 아이콘이 깨진다).
+- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. 로그인 확인은 `supabase.auth.getClaims()` — 프로젝트가 ES256 비대칭 키를 써서 토큰 서명을 공개키(JWKS, 10분 캐시)로 직접 검증하므로 보통 네트워크 왕복이 없다. `getUser()`는 매번 Supabase Auth 서버에 다녀오므로 미들웨어·`page.tsx`에서 쓰지 않는다(차이: 다른 곳에서 로그아웃시켜도 이미 받은 토큰은 만료(최대 1시간)까지 통과한다. RLS(`auth.uid() = user_id`)는 남의 데이터만 막고 이 토큰은 막지 못한다 — 즉시 끊어야 하면 `getUser()`로 되돌려야 한다). 직접 부르지 말고 `src/lib/supabase/claims.ts`의 `getClaimsSafe()`를 쓴다 — `getClaims()`는 토큰 exp가 지났거나 없으면 오류를 돌려주지 않고 던져서, 쿠키가 어긋난 세션이면 `/login`까지 500이 된다. 리다이렉트 응답에도 갱신된 세션 쿠키를 복사한다(`redirectTo`). Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5. `BYPASS_PATHS`(`/api/mcp`, `/.well-known/`)는 세션 처리·리다이렉트 없이 그대로 통과시킨다 — Claude 커넥터는 쿠키 없이 Bearer 토큰으로 호출하므로 `/login` 리다이렉트가 끼면 안 된다. `matcher`는 정적 파일·`favicon.ico`·`manifest.webmanifest`를 뺀다 (브라우저가 매니페스트를 쿠키 없이 받아 가서, 리다이렉트되면 설치 아이콘이 깨진다).
 
 ### 인증 흐름
 
@@ -134,13 +134,13 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 탭별 컴포넌트 (`src/components/tabs/`):
 
-- **`LibraryTab.tsx`** — 책 추가/수정/삭제/페이지 기록/목표일 설정. 하단에 `AddBookForm`(카카오 검색 + 직접 입력)이 인라인 렌더링된다.
+- **`LibraryTab.tsx`** — 책 추가/수정/삭제/페이지 기록/목표일 설정. `AddBookForm`(카카오 검색 + 직접 입력)은 **필터 줄 바로 아래**에 인라인으로 열린다 — 필터 줄의 "+ 추가" 버튼이 유일한 입구이고, 닫혀 있을 때는 아무것도 그리지 않는다 (예전처럼 목록 맨 아래에 두면 긴 목록을 지나 내려가야 했다).
   - **모달 목록**: `RecordPageModal`(기록), `EditBookModal`(수정), `DeleteConfirmModal`(삭제 확인), `TargetDateModal`(목표일), `MemoModal`(메모)
   - **EditBookModal**: 제목/저자/출판사/전체 페이지/장르/독서 상태 수정 가능. 완독 상태 변경 시 `completed_at` 자동 처리. `total_pages`는 `read_pages` 미만으로 내릴 수 없음.
-  - **완독 숨기기 토글**: `hideComplete` state. 완독 책이 있을 때 필터 탭 아래에 버튼 표시. "완독" 필터 탭 선택 시 토글 버튼 숨김.
+  - **완독 책 보기/숨기기 토글**: `hideComplete` state, **기본값 `true`(숨김)** — "완독 책 보기 (N)"를 눌러야 보인다. 저장하지 않으므로 앱을 다시 열면 다시 숨김. "전체" 필터에서 완독 책이 있을 때만 버튼 표시(읽는 중/읽을 책 필터엔 원래 완독 책이 없고, "완독" 탭에서는 항상 보인다).
   - **이미 읽은 페이지**: 책 추가 시 `prior_pages` 필드로 기존 진행도 입력 가능. `books.read_pages`에 직접 저장하며 `reading_logs`를 생성하지 않으므로 EXP/골드/스탯에 반영되지 않는다.
   - **완독 목표일**: `target_date`를 책 추가 시 또는 카드의 "목표일" 버튼으로 독립 설정 가능. 목표일 당일 포함해서 `daysLeft + 1`일로 일일 페이지를 나눈다.
-  - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 국립중앙도서관 페이지 수(`official_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다. 국립중앙도서관 값을 보여주는 힌트에는 이용약관상 "출처: 국립중앙도서관 OpenAPI" 표시가 필수다.
+  - **카카오 검색 연동**: 검색 → 선택 시 제목/저자/출판사/표지/ISBN 자동 입력 + `/api/books/page-info`에서 페이지 수를 가져와 `total_pages` 자동 설정. 우선순위: 국립중앙도서관 페이지 수(`official_pages`) → 커뮤니티 다수결 값 → 직접 입력. 두 값은 **따로 요청**한다(`?source=community` 빠름 / `?source=nl` 0.5~5초) — 커뮤니티 값을 먼저 채우고 국립중앙도서관 값은 오는 대로 덮는다. 그사이 사용자가 쪽수를 직접 고치거나 칩을 누르면(`pagesTouchedRef`) 늦게 온 값으로 덮어쓰지 않는다. 다른 책을 고르면 쪽수를 0으로 비우고, 쪽수가 비어 있으면 저장되지 않는다(`required`). 늦게 온 카카오 검색 결과는 `searchSeqRef`로 버린다. 저장 중에는 취소 버튼이 잠긴다. 두 값이 다르면 힌트의 "적용"/칩 버튼으로 바꿀 수 있다. 국립중앙도서관 값을 보여주는 힌트에는 이용약관상 "출처: 국립중앙도서관 OpenAPI" 표시가 필수다.
   - **서재 정렬**: 완독 책 맨 아래 → 목표일 있는 책 우선 → 최근 읽은 책 우선.
 - **`MemoModal.tsx`** — 책별 메모 관리 모달. `reading_notes` 테이블 CRUD. 페이지 번호(선택), SNS 공유 기능 포함. 저장 시 `source`를 지정하지 않으므로 DB 기본값 `'book'`이 들어간다. 각 메모의 "🔗 연결"로 다른 메모(다른 책 메모·외부 메모)와 링크.
 - **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모 / 🕸️ 연결 지도" 세 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
@@ -252,7 +252,7 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
   - Claude는 Anthropic 클라우드에서 접속하므로 공개 HTTPS 주소(배포 URL)가 있어야 연결된다. localhost로는 Claude 연결 불가 — 로컬 검증은 curl로 한다.
 
 - **`/api/books/search`** — 카카오 책 검색 API 프록시. `KAKAO_REST_API_KEY`를 서버에서만 사용. `?q=검색어&size=10` 쿼리 파라미터.
-- **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 국립중앙도서관 페이지 수를 병렬 조회해 `{ data, official_pages }` 반환 (조회는 `src/lib/nl-isbn.ts`의 `fetchNlPageCount`, ISBN 서지정보 API `seoji/SearchApi.do`의 `PAGE` 필드를 `parseNlPage`로 숫자 변환, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
+- **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 국립중앙도서관 페이지 수를 병렬 조회해 `{ data, official_pages }` 반환. `source=community|nl`이면 한쪽만 조회한다. 국립중앙도서관 시간 제한은 8초(`TIMEOUT_MS`, 4초일 때 운영에서 자주 시간 초과) (조회는 `src/lib/nl-isbn.ts`의 `fetchNlPageCount`, ISBN 서지정보 API `seoji/SearchApi.do`의 `PAGE` 필드를 `parseNlPage`로 숫자 변환, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
 
 ### 배포 (Cloudflare Workers)
 
@@ -269,6 +269,7 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
   - `wrangler.jsonc`의 `placement.region: "aws:ap-northeast-2"`로 Worker를 Supabase(서울) 가까이에서 실행한다. 정적 파일은 영향 없음. 응답 헤더 `cf-placement: remote-ICN`으로 확인. 문서에는 무료 요금제 지원 여부가 없지만 이 계정(무료)에서 임시 Worker로 시험해 동작을 확인했다.
   - 측정한 득실: Worker→Supabase 한 번이 LAX 실행 약 0.18초 → 서울 실행 약 0.025초. 대신 미국에 도착한 요청을 서울로 넘기는 데 요청마다 약 0.17초가 더 든다. 그래서 DB를 안 부르는 요청(`/login` 등)은 느려지고, 1번이면 비슷하고, 2번 이상(앱을 1시간 넘게 쉬었다 열 때: 토큰 갱신 + 6개 조회)부터 빨라진다. `page.tsx`에서 조회를 동시에 보내는 것이 그래서 중요하다.
   - 사용자↔Cloudflare 구간(연결 맺기 약 0.4초)은 코드로 못 줄인다. 서울로 연결되는 주소(예: pages.dev 앞단)가 필요하다.
+- 시간 기록 로그: 첫 화면(`/`) 요청마다 `[perf mw]`(미들웨어 로그인 확인 ms·`cookiesUpdated` 세션 쿠키를 새로 썼는지(갱신 또는 삭제)·로그인 여부)가, 로그인된 요청이면 `[perf /]`(`page.tsx`: 쿼리별 ms·책/기록 개수·UTF-8 KB)도 한 줄씩 남는다. 사용자 정보는 없다. `npx wrangler tail bookquest --format json`으로 실시간 확인. 2026-12-21 측정: 서버 0.09~0.36초, 로그인 확인 0ms, 6개 조회 46~240ms(처음 연결일 때 가장 느림).
 - 로그: `wrangler.jsonc`의 `observability`가 켜져 있어 대시보드 Worker → Observability에서 요청·오류 로그를 볼 수 있다.
 - 로컬 확인: `npm run preview`(8787) 또는 `.claude/launch.json`의 "Cloudflare Workers Preview"(3000 — Supabase 허용 목록에 있는 포트라 Google 로그인까지 된다). 배포 관련 변경은 **반드시 이걸로 먼저 확인**한다 (`next dev`는 Workers 런타임이 아니다).
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요

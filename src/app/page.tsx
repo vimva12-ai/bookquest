@@ -4,9 +4,11 @@
 //   (2026-12 측정, Worker가 미국 서부에서 실행될 때). 그래서 조회를 하나씩 기다리지 않고
 //   한꺼번에(Promise.all) 보낸다. 로그인 확인도 getUser()(Supabase 서버 왕복) 대신
 //   getClaims()(토큰 서명을 공개키로 직접 검증, 공개키는 10분 캐시)로 한다.
-//   데이터는 어차피 RLS(auth.uid() = user_id)가 같은 토큰으로 한 번 더 막는다.
+//   (RLS(auth.uid() = user_id)는 "남의 데이터"를 막을 뿐, 다른 곳에서 로그아웃된 세션의 토큰을
+//   만료(최대 1시간) 전에 막지는 못한다 — getUser() 대신 getClaims()를 쓰는 대가. CLAUDE.md 참고)
 import { redirect } from "next/navigation";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { getClaimsSafe } from "@/lib/supabase/claims";
 import { AppShell } from "@/components/AppShell";
 import { WIDGET_CONNECT_PARAM } from "@/lib/android-app";
 import type { Book, CharacterData, ReadingLog } from "@/types/database";
@@ -21,6 +23,10 @@ function timed<T>(times: Record<string, number>, name: string, query: PromiseLik
   });
 }
 
+function utf8Bytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
+
 export default async function HomePage({
   searchParams,
 }: {
@@ -29,11 +35,10 @@ export default async function HomePage({
   const startedAt = Date.now();
   const supabase = await getSupabaseServerClient();
 
-  // 로그인 확인 (토큰 서명 검증 — 보통 네트워크 왕복 없음)
-  const { data: auth } = await supabase.auth.getClaims();
+  // 로그인 확인 (토큰 서명 검증 — 보통 네트워크 왕복 없음). 예외도 "로그인 안 됨"으로 처리
+  const claims = await getClaimsSafe(supabase.auth);
   const claimsMs = Date.now() - startedAt;
-  const claims = auth?.claims;
-  if (!claims?.sub) redirect("/login");
+  if (!claims) redirect("/login");
   const userId = claims.sub;
 
   // ── 6개 테이블을 한꺼번에 조회 ──
@@ -109,6 +114,18 @@ export default async function HomePage({
         .then(({ data }) => data),
   ]);
 
+  // 같은 새 사용자의 첫 요청이 동시에 두 번 오면 한쪽은 중복 오류로 행을 못 받는다(상대가 이미 만듦).
+  // 그런 행만 한 번 다시 읽는다. 그래도 없으면 빈 캐릭터로 그리지 말고 오류를 낸다.
+  const [profileFinal, statsFinal, equipmentFinal] = await Promise.all([
+    profile ?? supabase.from("users").select("*").eq("id", userId).maybeSingle().then(({ data }) => data),
+    stats ?? supabase.from("user_stats").select("*").eq("user_id", userId).maybeSingle().then(({ data }) => data),
+    equipment ??
+      supabase.from("user_equipment").select("*").eq("user_id", userId).maybeSingle().then(({ data }) => data),
+  ]);
+  if (!profileFinal || !statsFinal || !equipmentFinal) {
+    throw new Error("사용자 기본 데이터를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.");
+  }
+
   const insertsMs = Date.now() - insertsStartedAt;
 
   console.log(
@@ -121,15 +138,16 @@ export default async function HomePage({
         dataMs: Date.now() - startedAt,
         books: books?.length ?? 0,
         logs: readingLogs?.length ?? 0,
-        booksKB: Math.round(JSON.stringify(books ?? []).length / 1024),
-        logsKB: Math.round(JSON.stringify(readingLogs ?? []).length / 1024),
+        // UTF-8 바이트 기준 (한글은 글자당 3바이트라 문자열 길이로 재면 작게 나온다)
+        booksKB: Math.round(utf8Bytes(books ?? []) / 1024),
+        logsKB: Math.round(utf8Bytes(readingLogs ?? []) / 1024),
       })
   );
 
   const characterData: CharacterData = {
-    profile: profile!,
-    stats: stats!,
-    equipment: equipment!,
+    profile: profileFinal,
+    stats: statsFinal,
+    equipment: equipmentFinal,
     titles: titles || [],
   };
 

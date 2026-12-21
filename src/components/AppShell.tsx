@@ -68,8 +68,9 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId, 
   // 첫 화면이 뜬 뒤 통계·노트 탭 코드를 미리 받아 둔다 (첫 화면 로딩과 겹치지 않게 조금 늦춤)
   useEffect(() => {
     const timer = setTimeout(() => {
-      void loadStatsTab();
-      void loadNotesTab();
+      // 미리 받기는 실패해도 괜찮다(오프라인·배포 직후 등) — 탭을 열 때 다시 받는다
+      loadStatsTab().catch(() => {});
+      loadNotesTab().catch(() => {});
     }, 2000);
     return () => clearTimeout(timer);
   }, []);
