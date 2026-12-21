@@ -1,4 +1,10 @@
 // 이 파일이 하는 일: 메인 페이지 — 서버에서 사용자 데이터 로드 후 앱 셸로 전달
+//
+// ⚡ 속도: 서버(Worker)에서 Supabase까지 한 번 다녀오는 데 운영 기준 약 0.15~0.17초가 걸린다
+//   (2026-12 측정, Worker가 미국 서부에서 실행될 때). 그래서 조회를 하나씩 기다리지 않고
+//   한꺼번에(Promise.all) 보낸다. 로그인 확인도 getUser()(Supabase 서버 왕복) 대신
+//   getClaims()(토큰 서명을 공개키로 직접 검증, 공개키는 10분 캐시)로 한다.
+//   데이터는 어차피 RLS(auth.uid() = user_id)가 같은 토큰으로 한 번 더 막는다.
 import { redirect } from "next/navigation";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/AppShell";
@@ -12,89 +18,76 @@ export default async function HomePage({
 }) {
   const supabase = await getSupabaseServerClient();
 
-  // 로그인 확인
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  // 로그인 확인 (토큰 서명 검증 — 보통 네트워크 왕복 없음)
+  const { data: auth } = await supabase.auth.getClaims();
+  const claims = auth?.claims;
+  if (!claims?.sub) redirect("/login");
+  const userId = claims.sub;
 
-  // ── 사용자 프로필 조회 (없으면 신규 생성) ──
-  let { data: profile } = await supabase
-    .from("users")
-    .select("*")
-    .eq("id", user.id)
-    .single();
+  // ── 6개 테이블을 한꺼번에 조회 ──
+  const [
+    { data: profileRow },
+    { data: statsRow },
+    { data: equipmentRow },
+    { data: titles },
+    { data: books },
+    { data: readingLogs },
+  ] = await Promise.all([
+    supabase.from("users").select("*").eq("id", userId).single(),
+    supabase.from("user_stats").select("*").eq("user_id", userId).single(),
+    supabase.from("user_equipment").select("*").eq("user_id", userId).single(),
+    supabase.from("user_titles").select("*").eq("user_id", userId),
+    supabase
+      .from("books")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false }),
+    // 독서 기록 (퀘스트 진행도 계산용)
+    supabase.from("reading_logs").select("*").eq("user_id", userId),
+  ]);
 
-  if (!profile) {
-    const { data: newProfile } = await supabase
-      .from("users")
-      .insert({
-        id: user.id,
-        nickname: user.user_metadata?.full_name || user.email?.split("@")[0] || "모험가",
-        level: 1,
-        exp: 0,
-        gold: 0,
-        selected_title_id: "apprentice",
-        streak: 0,
-        last_read_date: null,
-      })
-      .select()
-      .single();
-    profile = newProfile;
-  }
-
-  // ── 스탯 조회 (없으면 생성) ──
-  let { data: stats } = await supabase
-    .from("user_stats")
-    .select("*")
-    .eq("user_id", user.id)
-    .single();
-
-  if (!stats) {
-    const { data: newStats } = await supabase
-      .from("user_stats")
-      .insert({ user_id: user.id, wisdom: 0, empathy: 0, insight: 0, creation: 0 })
-      .select()
-      .single();
-    stats = newStats;
-  }
-
-  // ── 장비 조회 (없으면 생성) ──
-  let { data: equipment } = await supabase
-    .from("user_equipment")
-    .select("*")
-    .eq("user_id", user.id)
-    .single();
-
-  if (!equipment) {
-    const { data: newEquip } = await supabase
-      .from("user_equipment")
-      .insert({
-        user_id: user.id,
-        helmet: null, armor: null, cloak: null,
-        weapon: null, shield: null, boots: null,
-      })
-      .select()
-      .single();
-    equipment = newEquip;
-  }
-
-  // ── 해금 칭호 조회 ──
-  const { data: titles } = await supabase
-    .from("user_titles")
-    .select("*")
-    .eq("user_id", user.id);
-
-  // ── 책 목록 조회 ──
-  const { data: books } = await supabase
-    .from("books")
-    .select("*")
-    .eq("user_id", user.id)
-    .order("created_at", { ascending: false });
-
-  // ── 독서 기록 조회 (퀘스트 진행도 계산용) ──
-  const { data: readingLogs } = await supabase
-    .from("reading_logs")
-    .select("*")
-    .eq("user_id", user.id);
+  // ── 처음 온 사용자: 없는 행만 만든다 (기존 사용자는 여기서 네트워크 왕복 없음) ──
+  // user_stats·user_equipment는 users를 참조(FK)하므로 users를 먼저 만들고, 나머지 둘은 동시에
+  const nickname =
+    claims.user_metadata?.full_name || claims.email?.split("@")[0] || "모험가";
+  const profile =
+    profileRow ??
+    (
+      await supabase
+        .from("users")
+        .insert({
+          id: userId,
+          nickname,
+          level: 1,
+          exp: 0,
+          gold: 0,
+          selected_title_id: "apprentice",
+          streak: 0,
+          last_read_date: null,
+        })
+        .select()
+        .single()
+    ).data;
+  const [stats, equipment] = await Promise.all([
+    statsRow ??
+      supabase
+        .from("user_stats")
+        .insert({ user_id: userId, wisdom: 0, empathy: 0, insight: 0, creation: 0 })
+        .select()
+        .single()
+        .then(({ data }) => data),
+    equipmentRow ??
+      supabase
+        .from("user_equipment")
+        .insert({
+          user_id: userId,
+          helmet: null, armor: null, cloak: null,
+          weapon: null, shield: null, boots: null,
+        })
+        .select()
+        .single()
+        .then(({ data }) => data),
+  ]);
 
   const characterData: CharacterData = {
     profile: profile!,
@@ -108,7 +101,7 @@ export default async function HomePage({
       initialCharacter={characterData}
       initialBooks={(books as Book[]) || []}
       initialLogs={(readingLogs as ReadingLog[]) || []}
-      userId={user.id}
+      userId={userId}
       openWidgetConnect={(await searchParams)[WIDGET_CONNECT_PARAM] !== undefined}
     />
   );

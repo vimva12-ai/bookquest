@@ -46,19 +46,22 @@ export async function middleware(request: NextRequest) {
     }
   );
 
-  // 세션 갱신 (만료 토큰 자동 리프레시)
-  const { data: { user } } = await supabase.auth.getUser();
+  // 세션 갱신 (만료 토큰 자동 리프레시) + 로그인 확인
+  // getClaims()는 토큰 서명을 Supabase 공개키(ES256, 10분 캐시)로 직접 검증한다.
+  // getUser()는 매 요청 Supabase Auth 서버에 한 번 다녀와서 운영에서 요청마다 약 0.16초가 더 걸렸다.
+  const { data: auth } = await supabase.auth.getClaims();
+  const isLoggedIn = !!auth?.claims?.sub;
 
   const pathname = request.nextUrl.pathname;
   const isPublic = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
 
   // 로그인 안 됨 + 보호 페이지 → /login 리다이렉트
-  if (!user && !isPublic) {
+  if (!isLoggedIn && !isPublic) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
   // 이미 로그인됨 + /login 접근 → / 리다이렉트
-  if (user && pathname === "/login") {
+  if (isLoggedIn && pathname === "/login") {
     return NextResponse.redirect(new URL("/", request.url));
   }
 

@@ -11,6 +11,14 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  // Worker 실행 위치를 Supabase DB(AWS 서울, ap-northeast-2) 가까이로 고정한다 (Placement Hint).
+  // 한국 인터넷에서 workers.dev로 들어오는 요청은 미국 서부(LAX/SEA) 데이터센터로 가는 경우가 많고,
+  // 그러면 Worker → Supabase·카카오·국립중앙도서관(모두 한국) 호출이 한 번에 약 0.16초씩 걸렸다(2026-12 측정).
+  // 정적 파일(JS·CSS·이미지)은 이 설정과 상관없이 사용자와 가까운 곳에서 바로 나간다.
+  // 응답 헤더 cf-placement(예: remote-ICN)로 실제 실행 위치를 확인할 수 있다.
+  "placement": {
+    "region": "aws:ap-northeast-2"
+  },
   // 대시보드 Workers Logs에 요청·오류 로그를 남긴다 (문제 생길 때 원인 확인용)
   "observability": {
     "enabled": true

@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useCallback, useEffect, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { Header } from "@/components/ui/Header";
 import { BottomNav, type TabId } from "@/components/ui/BottomNav";
 import { LibraryTab } from "@/components/tabs/LibraryTab";
@@ -9,8 +10,6 @@ import { CharacterTab } from "@/components/tabs/CharacterTab";
 import { ShopTab } from "@/components/tabs/ShopTab";
 import { AchievementsTab } from "@/components/tabs/AchievementsTab";
 import { QuestPanel } from "@/components/tabs/QuestPanel";
-import { StatsTab } from "@/components/tabs/StatsTab";
-import { NotesTab } from "@/components/tabs/NotesTab";
 import { WidgetConnectModal } from "@/components/WidgetConnectModal";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { getLevelFromExp } from "@/lib/game/exp";
@@ -36,6 +35,17 @@ import type {
   UserEquipment,
 } from "@/types/database";
 
+// 통계(Recharts)·노트(d3-force 연결 지도) 탭은 무거운 라이브러리를 쓰므로 첫 화면 JS에서 뺀다.
+// 첫 화면은 항상 서재 탭이라 바로 필요하지 않다. 대신 첫 화면이 뜬 뒤 미리 받아 두어(아래 useEffect)
+// 탭을 누를 때는 기다리지 않게 한다.
+const loadStatsTab = () => import("@/components/tabs/StatsTab");
+const loadNotesTab = () => import("@/components/tabs/NotesTab");
+function TabLoading() {
+  return <div className="h-40 rounded-2xl bg-white/60 dark:bg-white/5 animate-pulse" />;
+}
+const StatsTab = dynamic(() => loadStatsTab().then((m) => m.StatsTab), { loading: TabLoading });
+const NotesTab = dynamic(() => loadNotesTab().then((m) => m.NotesTab), { loading: TabLoading });
+
 interface Props {
   initialCharacter: CharacterData;
   initialBooks: Book[];
@@ -54,6 +64,15 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId, 
   const [notes, setNotes] = useState<ReadingNote[]>([]);
   const [forgottenBooks, setForgottenBooks] = useState<Book[]>([]);
   const [widgetConnectOpen, setWidgetConnectOpen] = useState(openWidgetConnect);
+
+  // 첫 화면이 뜬 뒤 통계·노트 탭 코드를 미리 받아 둔다 (첫 화면 로딩과 겹치지 않게 조금 늦춤)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadStatsTab();
+      void loadNotesTab();
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, []);
 
   // 7일 이상 읽지 않은 책 체크 (하루 1회)
   useEffect(() => {

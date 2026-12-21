@@ -47,9 +47,9 @@ cd android && ./gradlew assembleRelease  # 안드로이드 APK (JDK 21, ~/Librar
 
 ### 핵심 컴포넌트 역할
 
-- **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 한 번에 조회하고 없으면 신규 행 생성. `AppShell`에 initialData로 전달.
+- **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 `Promise.all`로 **동시에** 조회하고 없으면 신규 행 생성(`users`를 먼저 만들고 — 나머지가 FK로 참조 — `user_stats`·`user_equipment`는 동시에). `AppShell`에 initialData로 전달. 로그인 확인은 `getClaims()`(아래 속도 규칙). 조회를 하나씩 `await`하는 코드로 되돌리지 말 것 — Worker→Supabase 한 번이 운영에서 약 0.16초라 6번 이어 붙이면 1초가 넘는다. 데이터를 받는 동안 `src/app/loading.tsx`(뼈대 화면)가 먼저 스트리밍된다.
 - **`src/components/AppShell.tsx`** — 유일한 상태 관리 허브. `character`(프로필+스탯+장비+칭호)와 `books`, `logs`를 `useState`로 보관. 탭 전환, EXP/골드 갱신, 스트릭 업데이트, 칭호 자동 해금, 장비 구매 로직이 모두 여기 있다. 각 탭 컴포넌트는 데이터를 props로 받고 game economy mutation은 콜백으로 위임한다. `quests`는 `useMemo`로 날짜 시드 기반 생성 (DB 저장 없음). 메모 목록(`reading_notes`)은 `refreshNotes`로 별도 관리. `forgottenBooks` state에 7일 이상 미열람 중인 reading 상태 책을 저장하고 리마인드 배너를 표시한다 (하루 1회, `localStorage` 키 `'bq-reminder-date'`로 중복 방지).
-- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5. `BYPASS_PATHS`(`/api/mcp`, `/.well-known/`)는 세션 처리·리다이렉트 없이 그대로 통과시킨다 — Claude 커넥터는 쿠키 없이 Bearer 토큰으로 호출하므로 `/login` 리다이렉트가 끼면 안 된다. `matcher`는 정적 파일·`favicon.ico`·`manifest.webmanifest`를 뺀다 (브라우저가 매니페스트를 쿠키 없이 받아 가서, 리다이렉트되면 설치 아이콘이 깨진다).
+- **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. 로그인 확인은 `supabase.auth.getClaims()` — 프로젝트가 ES256 비대칭 키를 써서 토큰 서명을 공개키(JWKS, 10분 캐시)로 직접 검증하므로 보통 네트워크 왕복이 없다. `getUser()`는 매번 Supabase Auth 서버에 다녀오므로 미들웨어·`page.tsx`에서 쓰지 않는다(차이: 다른 곳에서 로그아웃시켜도 이미 받은 토큰은 만료(최대 1시간)까지 통과한다. 데이터는 RLS가 같은 토큰으로 다시 막는다). Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5. `BYPASS_PATHS`(`/api/mcp`, `/.well-known/`)는 세션 처리·리다이렉트 없이 그대로 통과시킨다 — Claude 커넥터는 쿠키 없이 Bearer 토큰으로 호출하므로 `/login` 리다이렉트가 끼면 안 된다. `matcher`는 정적 파일·`favicon.ico`·`manifest.webmanifest`를 뺀다 (브라우저가 매니페스트를 쿠키 없이 받아 가서, 리다이렉트되면 설치 아이콘이 깨진다).
 
 ### 인증 흐름
 
@@ -127,6 +127,8 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 ### 탭 구조
 
 `TabId` 타입: `"library" | "notes" | "character" | "shop" | "achievements" | "stats"`
+
+`StatsTab`(Recharts)·`NotesTab`(d3-force)은 AppShell에서 `next/dynamic`으로 나중에 불러온다 — 첫 화면 JS(gzip)가 331→220KiB로 줄었다. 첫 화면이 뜨고 2초 뒤 미리 받아 두어 탭 전환은 기다리지 않는다. 새 무거운 라이브러리를 쓰는 탭도 같은 방식으로 넣을 것.
 
 대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다. AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
 
@@ -263,6 +265,10 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 - 환경변수 위치 (OpenNext는 빌드 때 `.env*` 파일을 묶음에 넣지만, CI에는 `.env.local`이 없다):
   - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` → **빌드 변수** (Settings → Builds → Variables and secrets). 빌드 때 클라이언트 코드에 박히므로 바꾸면 다시 빌드해야 한다.
   - `KAKAO_REST_API_KEY`, `NL_CERT_KEY` → **런타임 비밀값** (Settings → Variables and secrets, Secret). 대시보드에서 추가하면 새 버전이 바로 배포된다.
+- **속도 (2026-12-21 측정)**: 한국 인터넷에서 `*.workers.dev`는 미국 서부(LAX/SEA) 데이터센터로 연결된다 (`/cdn-cgi/trace`의 `colo`, 왕복 약 0.19초). 예전 `*.pages.dev`는 서울(ICN, 왕복 약 0.035초)이었다 — Pages→Workers 이전 후 느려진 주원인. 그래서:
+  - `wrangler.jsonc`의 `placement.region: "aws:ap-northeast-2"`로 Worker를 Supabase(서울) 가까이에서 실행한다. 정적 파일은 영향 없음. 응답 헤더 `cf-placement: remote-ICN`으로 확인. 문서에는 무료 요금제 지원 여부가 없지만 이 계정(무료)에서 임시 Worker로 시험해 동작을 확인했다.
+  - 측정한 득실: Worker→Supabase 한 번이 LAX 실행 약 0.18초 → 서울 실행 약 0.025초. 대신 미국에 도착한 요청을 서울로 넘기는 데 요청마다 약 0.17초가 더 든다. 그래서 DB를 안 부르는 요청(`/login` 등)은 느려지고, 1번이면 비슷하고, 2번 이상(앱을 1시간 넘게 쉬었다 열 때: 토큰 갱신 + 6개 조회)부터 빨라진다. `page.tsx`에서 조회를 동시에 보내는 것이 그래서 중요하다.
+  - 사용자↔Cloudflare 구간(연결 맺기 약 0.4초)은 코드로 못 줄인다. 서울로 연결되는 주소(예: pages.dev 앞단)가 필요하다.
 - 로그: `wrangler.jsonc`의 `observability`가 켜져 있어 대시보드 Worker → Observability에서 요청·오류 로그를 볼 수 있다.
 - 로컬 확인: `npm run preview`(8787) 또는 `.claude/launch.json`의 "Cloudflare Workers Preview"(3000 — Supabase 허용 목록에 있는 포트라 Google 로그인까지 된다). 배포 관련 변경은 **반드시 이걸로 먼저 확인**한다 (`next dev`는 Workers 런타임이 아니다).
 - 새 도메인 추가 시 Supabase → Authentication → URL Configuration에도 콜백 URL 등록 필요
