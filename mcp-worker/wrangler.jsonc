@@ -1,0 +1,27 @@
+{
+  // Book Quest 메모 커넥터 (원격 MCP 서버) — 운영 앱(bookquest)과 따로 배포되는 Worker
+  // 배포: 이 폴더에서 `npx wrangler deploy` (운영 앱의 Workers Builds와 무관)
+  // 비밀값은 여기 적지 않는다 → `npx wrangler secret put <이름>` (README.md 참고)
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bookquest-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-11",
+  // agents/mcp/server가 AsyncLocalStorage를 쓰므로 필요
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": {
+    // Claude·MCP Inspector가 접속하는 정확한 주소. 발급되는 토큰이 이 주소에 묶인다.
+    // 로컬 실행(wrangler dev) 때는 .dev.vars의 값(http://localhost:8787/mcp)이 이걸 덮어쓴다.
+    "MCP_RESOURCE": "https://bookquest-mcp.vimva12.workers.dev/mcp"
+  },
+  // OAuth 클라이언트 등록·토큰(해시)·동의 기록 저장소 (workers-oauth-provider가 사용)
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      "id": "0d8bade7ee834156a66a20e0233dbea2"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

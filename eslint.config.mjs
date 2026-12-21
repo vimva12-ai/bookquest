@@ -21,6 +21,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 별도 Worker(Book Quest 메모 커넥터) — 자체 tsconfig로 검사한다
+    "mcp-worker/**",
   ]),
 ]);
 

@@ -248,9 +248,23 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
   - 도구 4개: `add_memo`(외부 메모, `source_app='claude'`), `search_memos`(내용·책 제목 검색, 최대 50), `list_books`, `link_memos`.
   - 공식 MCP SDK는 쓰지 않는다 — express/hono/ajv를 끌고 오고 ajv의 `new Function`은 Workers에서 막힌다.
   - Claude는 Anthropic 클라우드에서 접속하므로 공개 HTTPS 주소(배포 URL)가 있어야 연결된다. localhost로는 Claude 연결 불가 — 로컬 검증은 curl로 한다.
+  - 안드로이드 위젯이 이 경로(`list_books`)를 쓰므로 없애지 않는다. Google 로그인 방식 커넥터는 아래 `mcp-worker/`가 따로 맡는다.
 
 - **`/api/books/search`** — 카카오 책 검색 API 프록시. `KAKAO_REST_API_KEY`를 서버에서만 사용. `?q=검색어&size=10` 쿼리 파라미터.
 - **`/api/books/page-info`** — 페이지 정보. GET: ISBN으로 커뮤니티 레코드와 국립중앙도서관 페이지 수를 병렬 조회해 `{ data, official_pages }` 반환 (조회는 `src/lib/nl-isbn.ts`의 `fetchNlPageCount`, ISBN 서지정보 API `seoji/SearchApi.do`의 `PAGE` 필드를 `parseNlPage`로 숫자 변환, 실패 시 null). POST: 페이지 수 기여 (인증 필요). POST 시 `page_entries`의 count를 다수결로 집계해 `total_pages` 갱신. 현재 `total_pages` 대비 ±50% 초과 값은 이상치로 무시.
+
+### Google 로그인 메모 커넥터 (`mcp-worker/`, 별도 Worker)
+
+- 주소 `https://bookquest-mcp.vimva12.workers.dev/mcp`, Worker 이름 `bookquest-mcp`.
+- 운영 앱과 **따로** 배포한다. `mcp-worker/`에서 `npx wrangler deploy`를 실행한다. master push(Workers Builds)로는 배포되지 않는다.
+- 루트 `tsconfig.json`·`eslint.config.mjs`는 이 폴더를 제외한다. 검사는 `mcp-worker/`에서 `npm run typecheck`로 한다.
+- 사용하는 것:
+  - `@cloudflare/workers-oauth-provider`: 연결 확인 화면 → Google 로그인. `ALLOWED_EMAIL`과 다른 계정은 거부한다.
+  - `agents/mcp/server`의 `createMcpHandler`: Streamable HTTP, stateless. `McpAgent`는 deprecated라 쓰지 않는다.
+  - MCP SDK v2(`@modelcontextprotocol/server`): workerd 빌드는 ajv 대신 cfworker 검증기를 써서 `new Function`이 없다.
+- 도구는 `add_memo`(text 필수, title·tags 선택 → 본문 첫 줄·마지막 줄 `#태그`로 합침)와 `list_recent_memos`(limit 기본 5) 두 개뿐이다.
+- DB는 위 `mcp_add_memo`·`mcp_search_memos`를 비밀값 `BOOKQUEST_CONNECTOR_TOKEN`(`bq_…`)으로 호출한다. DB 변경은 없고 service role 키도 없다.
+- 비밀값 목록·설정 순서는 `mcp-worker/README.md`에 있다.
 
 ### 배포 (Cloudflare Workers)
 
