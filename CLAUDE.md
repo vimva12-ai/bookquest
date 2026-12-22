@@ -262,8 +262,8 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
   - `@cloudflare/workers-oauth-provider`: 연결 확인 화면 → Google 로그인. `ALLOWED_EMAIL`과 다른 계정은 거부한다.
   - `agents/mcp/server`의 `createMcpHandler`: Streamable HTTP, stateless. `McpAgent`는 deprecated라 쓰지 않는다.
   - MCP SDK v2(`@modelcontextprotocol/server`): workerd 빌드는 ajv 대신 cfworker 검증기를 써서 `new Function`이 없다.
-- 도구는 `add_memo`(text 필수, title·tags 선택 → 본문 첫 줄·마지막 줄 `#태그`로 합침)와 `list_recent_memos`(limit 기본 5) 두 개뿐이다.
-- DB는 위 `mcp_add_memo`·`mcp_search_memos`를 비밀값 `BOOKQUEST_CONNECTOR_TOKEN`(`bq_…`)으로 호출한다. DB 변경은 없고 service role 키도 없다.
+- 도구는 `add_memo`(text 필수, title·tags 선택 → 본문 첫 줄·마지막 줄 `#태그`로 합침)와 `list_recent_memos`(limit 기본 5) 두 개뿐이다. `add_memo`에 `book`(책 제목 일부)·`page`를 주면 그 책의 메모로 저장한다. 책은 커넥터가 먼저 고른다: `mcp_list_books`로 서재를 읽고 `memo.ts`의 `matchBook`이 **딱 한 권으로 정해질 때만** 그 책 id를 `mcp_add_book_memo`에 보낸다. 여러 권이 맞으면 저장하지 않고 후보(제목·상태·id)를 돌려준다. DB 함수에 제목을 그대로 보내면 여러 권이 맞아도 "읽는 중"인 책을 알아서 고르는데(앱 `/api/mcp`는 이 방식), 이 커넥터에는 메모 수정·삭제 도구가 없어서 일부러 더 엄격하게 했다.
+- DB는 위 `mcp_add_memo`·`mcp_add_book_memo`·`mcp_list_books`·`mcp_search_memos`를 비밀값 `BOOKQUEST_CONNECTOR_TOKEN`(`bq_…`)으로 호출한다. DB 변경은 없고 service role 키도 없다.
 - 비밀값 목록·설정 순서는 `mcp-worker/README.md`에 있다.
 
 ### 배포 (Cloudflare Workers)
