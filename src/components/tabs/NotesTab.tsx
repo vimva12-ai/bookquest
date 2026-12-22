@@ -4,12 +4,13 @@
 // - 연결 지도: 책·메모·연결을 그래프로 (NoteGraphView)
 // - 메모 본문을 누르면 메모 상세(NoteDetailModal: 연결된 메모·주변 지도), 입력창에서 [[ 로 다른 메모 링크
 // - 검색(본문·책 제목·태그) + 책별 필터 + 태그 칩(누르면 그 태그 메모를 책·외부 구분 없이 모아 보기)
+// - "🧵 이어서 읽기": 태그를 여러 개 골라 메모를 시간순으로 한 줄로 이어 읽기 (TagThreadModal)
 // - "🌱 그때의 내 생각": 14일 넘은 메모 하나를 날짜 시드로 골라 위에 보여 준다 (같은 날엔 같은 메모)
 // - 태그는 저장 후 AI가 자동으로 붙인다(useNoteGraph.autoTag). 같은 태그 메모는 카드 아래 "🏷 같은 태그 메모"로 이어진다
 // 외부 메모는 퀘스트·EXP에 반영하지 않는다 (AppShell.refreshNotes가 책 메모만 집계)
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyNoteDate, linkWikiTargets, noteOriginLabel, sourceAppLabel } from "@/lib/notes";
 import { cleanTags, matchesTagQuery, noteTags, tagRelated, topTags } from "@/lib/tags";
@@ -23,6 +24,7 @@ import { ClaudeConnectModal } from "@/components/notes/ClaudeConnectModal";
 import { NoteGraphView } from "@/components/notes/NoteGraphView";
 import { NoteDetailModal } from "@/components/notes/NoteDetailModal";
 import { NoteText } from "@/components/notes/NoteText";
+import { TagThreadModal } from "@/components/notes/TagThreadModal";
 import { WikiTextarea } from "@/components/notes/WikiTextarea";
 import type { Book, NoteSource, ReadingNote } from "@/types/database";
 
@@ -56,6 +58,7 @@ export function NotesTab({ userId, books }: Props) {
   const [toast, setToast] = useState("");
   const [showConnect, setShowConnect] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [threadTags, setThreadTags] = useState<string[] | null>(null); // 🧵 이어서 읽기: 처음 고를 태그 (null이면 닫힘)
 
   // 외부 메모 입력/수정/삭제 상태
   const [content, setContent] = useState("");
@@ -121,6 +124,8 @@ export function NotesTab({ userId, books }: Props) {
     const pick = [...old].sort((a, b) => a.id.localeCompare(b.id))[dateSeed(today) % old.length];
     return { note: pick, days: daysSince(pick.created_at, today) };
   }, [notes, today]);
+
+  const closeThread = useCallback(() => setThreadTags(null), []);
 
   function searchTag(tag: string) {
     setQuery(`#${tag}`);
@@ -435,10 +440,15 @@ export function NotesTab({ userId, books }: Props) {
             </div>
           )}
 
-          {/* 연결을 만드는 태그 (두 메모 이상) */}
-          {connectingTags.length > 0 && (
+          {/* 연결을 만드는 태그 (두 메모 이상). 겹치는 태그가 없어도 여러 태그로 읽기는 할 수 있다 */}
+          {(connectingTags.length > 0 || tagIndex.size > 1) && (
             <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide -mx-4 px-4">
-              <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400 mr-0.5">🏷</span>
+              <button
+                onClick={() => setThreadTags(exactTag ? [tagQuery] : [])}
+                className="shrink-0 min-h-8 px-2.5 rounded-full text-[13px] font-medium border border-[#C4933F]/50 text-[#8A6420] dark:text-[#E0B868] hover:bg-[#C4933F]/10 transition-colors"
+              >
+                🧵 여러 태그로 읽기
+              </button>
               {connectingTags.map(({ tag, count }) => {
                 const on = tagQuery.toLowerCase() === tag.toLowerCase();
                 return (
@@ -459,9 +469,19 @@ export function NotesTab({ userId, books }: Props) {
           )}
 
           {tagQuery && (
-            <p className="text-[13px] text-gray-600 dark:text-gray-300">
-              <b className="text-[#8A6420] dark:text-[#E0B868]">#{tagQuery}</b> 태그 메모 {visible.length}개 · 책 메모·외부 메모·일기를 함께 보여 줘요
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[13px] text-gray-600 dark:text-gray-300">
+                <b className="text-[#8A6420] dark:text-[#E0B868]">#{tagQuery}</b> 태그 메모 {visible.length}개 · 책 메모·외부 메모·일기를 함께 보여 줘요
+              </p>
+              {exactTag && (
+                <button
+                  onClick={() => setThreadTags([tagQuery])}
+                  className="flex-shrink-0 min-h-9 px-3 rounded-lg text-[13px] font-medium bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white transition-colors"
+                >
+                  🧵 이어서 읽기
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -525,6 +545,7 @@ export function NotesTab({ userId, books }: Props) {
           refIndex={refIndex}
           onLink={setPickerNoteId}
           onOpen={setDetailId}
+          onReadTag={(tag) => setThreadTags([tag])}
         />
       ) : visible.length === 0 ? (
         filtering ? (
@@ -549,6 +570,18 @@ export function NotesTab({ userId, books }: Props) {
         )
       ) : (
         <div className="flex flex-col gap-3">{visible.map((note) => renderCard(note))}</div>
+      )}
+
+      {threadTags && (
+        <TagThreadModal
+          notes={notes}
+          refIndex={refIndex}
+          bookTitleById={bookTitleById}
+          initialTags={threadTags}
+          onOpen={setDetailId}
+          covered={Boolean(detailId || pickerNote)}
+          onClose={closeThread}
+        />
       )}
 
       {detailId && (

@@ -2,7 +2,7 @@
 // - 책은 금백색 기준별, 책 메모는 민트 별, 외부 메모는 살구색 별. 연결이 많을수록 별이 크다
 // - 직접 연결은 가느다란 빛의 실선, 같은 태그는 금빛 점선, 같은 책 묶음은 희미한 파선
 // - 한 손가락 끌기 = 이동(별 위에서 끌면 별을 당김), 두 손가락 = 확대/축소, 휠 = 확대/축소, 별 탭 = 선택
-// - 선택한 메모 카드의 #태그를 누르면 그 태그의 별자리만 밝게 보인다
+// - 선택한 메모 카드의 #태그를 누르면 그 태그의 별자리만 밝게 보인다 → 지도 아래 "🧵 이어서 읽기"로 그 메모들을 한 줄로 읽는다
 // 배치·물리는 src/lib/note-graph-layout.ts, 그리기·움직임은 src/lib/note-graph-scene.ts (Canvas 2D)
 "use client";
 
@@ -26,6 +26,7 @@ interface Props {
   refIndex: Map<string, ReadingNote>;
   onLink: (noteId: string) => void;
   onOpen: (noteId: string) => void; // 메모 상세 열기
+  onReadTag: (tag: string) => void; // 이 태그 메모를 이어서 읽기 (TagThreadModal)
 }
 
 const TAP_SLOP_PX = 6;
@@ -68,7 +69,7 @@ const DUST = (() => {
   }));
 })();
 
-export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, refIndex, onLink, onOpen }: Props) {
+export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, refIndex, onLink, onOpen, onReadTag }: Props) {
   const [onlyLinked, setOnlyLinked] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tagFocus, setTagFocus] = useState<string | null>(null);
@@ -540,6 +541,16 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
           </div>
         )}
       </div>
+
+      {/* 태그 별자리의 메모를 한 줄로 이어 읽기 */}
+      {tagFocus && tagFocusIds && (
+        <button
+          onClick={() => onReadTag(tagFocus)}
+          className="min-h-11 px-4 rounded-xl text-sm font-medium bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white transition-colors"
+        >
+          🧵 #{tagFocus} 메모 {tagFocusIds.size}개 이어서 읽기
+        </button>
+      )}
 
       {/* 선택한 별 정보 */}
       {selectedNote ? (

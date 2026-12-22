@@ -5,17 +5,18 @@ interface Props {
   tags: string[];
   onTagClick?: (tag: string) => void;
   activeTag?: string; // 지금 검색 중인 태그 (강조)
+  activeTags?: string[]; // 강조할 태그가 여러 개일 때 (이어서 읽기)
   pending?: boolean; // 자동 태그를 만드는 중
   className?: string;
 }
 
-export function TagChips({ tags, onTagClick, activeTag, pending, className }: Props) {
+export function TagChips({ tags, onTagClick, activeTag, activeTags, pending, className }: Props) {
   if (tags.length === 0 && !pending) return null;
-  const active = activeTag?.toLowerCase();
+  const active = new Set([...(activeTag ? [activeTag] : []), ...(activeTags ?? [])].map((t) => t.toLowerCase()));
   return (
     <div className={`flex flex-wrap gap-1.5 ${className ?? ""}`}>
       {tags.map((t) => {
-        const isActive = active === t.toLowerCase();
+        const isActive = active.has(t.toLowerCase());
         const cls = `inline-flex items-center text-xs px-2.5 rounded-full transition-colors ${
           onTagClick ? "min-h-8" : "py-1"
         } ${
