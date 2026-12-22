@@ -14,6 +14,7 @@ import { WidgetConnectModal } from "@/components/WidgetConnectModal";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { getLevelFromExp } from "@/lib/game/exp";
 import { toLocalDateStr } from "@/lib/date";
+import { useToday } from "@/components/record/useToday";
 import { PAGES_PER_STAT } from "@/lib/game/stats";
 import {
   buildTitleContext,
@@ -55,10 +56,21 @@ interface Props {
   userId: string;
   /** 안드로이드 위젯이 /?widget-connect=1 로 앱을 열었을 때 true */
   openWidgetConnect?: boolean;
+  /** 서버가 첫 화면을 그릴 때 쓴 "오늘"(YYYY-MM-DD) — useToday가 화면을 이어받을 때 같은 값을 쓴다 */
+  serverToday?: string;
 }
 
-export function AppShell({ initialCharacter, initialBooks, initialLogs, userId, openWidgetConnect = false }: Props) {
+export function AppShell({
+  initialCharacter,
+  initialBooks,
+  initialLogs,
+  userId,
+  openWidgetConnect = false,
+  serverToday,
+}: Props) {
   const supabase = getSupabaseBrowserClient();
+  // 화면에 그리는 "오늘"은 이 값만 쓴다 (서재의 N일 남음, 오늘의 퀘스트). 자정이 지나면 저절로 바뀐다
+  const today = useToday(serverToday);
   const [activeTab, setActiveTab] = useState<TabId>("library");
   const [character, setCharacter] = useState(initialCharacter);
   const [books, setBooks] = useState(initialBooks);
@@ -296,13 +308,14 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId, 
   // 퀘스트 생성 (시드 기반, 날짜 고정) + 진행도 계산
   const quests = useMemo(
     () => applyQuestProgress(
-      generateQuests(books, DEFAULT_USER_READING_STATS),
+      generateQuests(books, DEFAULT_USER_READING_STATS, today),
       logs,
       books,
       character.profile.streak,
       notes,
+      today,
     ),
-    [books, logs, character.profile.streak, notes]
+    [books, logs, character.profile.streak, notes, today]
   );
 
   return (
@@ -367,6 +380,7 @@ export function AppShell({ initialCharacter, initialBooks, initialLogs, userId, 
                 onStatChange={handleStatChange}
                 onMemoChange={refreshNotes}
                 bookNotes={notes}
+                today={today}
               />
             </div>
           )}

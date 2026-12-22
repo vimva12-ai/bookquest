@@ -1,7 +1,7 @@
 // 이 파일이 하는 일: 날짜 시드 기반 퀘스트 자동 생성 (PRD 4-6 기반)
 
 import type { Book, ReadingLog, ReadingNote } from "@/types/database";
-import { toLocalDateStr } from "@/lib/date";
+import { localDateOfInstant, parseLocalDate, toLocalDateStr } from "@/lib/date";
 
 export interface Quest {
   id: string;
@@ -39,11 +39,8 @@ function seededRandom(seed: number) {
 }
 
 // 날짜 시드 계산
-function getSeeds() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth() + 1;
-  const d = now.getDate();
+function getSeeds(today: string) {
+  const [y, m, d] = today.split("-").map(Number);
   const weekNum = Math.floor(d / 7);
 
   return {
@@ -53,9 +50,10 @@ function getSeeds() {
   };
 }
 
-export function generateQuests(books: Book[], userStats: UserReadingStats): QuestSet {
+// today: 오늘(로컬 YYYY-MM-DD). 화면에서는 useToday() 값을 넘긴다 — 서버(UTC)와 브라우저의 날짜가 달라도 같은 퀘스트가 나오게
+export function generateQuests(books: Book[], userStats: UserReadingStats, today: string = toLocalDateStr()): QuestSet {
   const readingBooks = books.filter((b) => b.status === "reading");
-  const seeds = getSeeds();
+  const seeds = getSeeds(today);
 
   // ── 일일 퀘스트 풀 ────────────────────────────────────
   const dailyPool = [
@@ -192,9 +190,9 @@ function buildQuestContext(
   books: Book[],
   streak: number,
   notes: ReadingNote[],
+  todayStr: string,
 ): QuestContext {
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const now = parseLocalDate(todayStr);
   const monthPrefix = todayStr.slice(0, 7); // "YYYY-MM"
 
   // 이번 주 시작일 (월요일)
@@ -250,7 +248,7 @@ function buildQuestContext(
   // 이번 주/달 완독 수 — completed_at은 UTC timestamptz이므로 로컬 날짜로 변환 (Critical Rules #1)
   const completedDates = books
     .filter((b) => b.status === "complete" && b.completed_at)
-    .map((b) => toLocalDateStr(new Date(b.completed_at!)));
+    .map((b) => localDateOfInstant(b.completed_at!));
 
   const weekCompleted = completedDates.filter((d) => d >= weekStartStr && d <= todayStr).length;
 
@@ -261,7 +259,7 @@ function buildQuestContext(
   let weekMemoCount = 0;
   for (const note of notes) {
     // created_at은 UTC timestamptz → 로컬 날짜로 변환 (Critical Rules #1)
-    const noteDate = toLocalDateStr(new Date(note.created_at));
+    const noteDate = localDateOfInstant(note.created_at);
     if (noteDate === todayStr) todayMemoCount++;
     if (noteDate >= weekStartStr && noteDate <= todayStr) weekMemoCount++;
   }
@@ -361,8 +359,9 @@ export function applyQuestProgress(
   books: Book[],
   streak: number,
   notes: ReadingNote[] = [],
+  today: string = toLocalDateStr(),
 ): QuestSet {
-  const ctx = buildQuestContext(logs, books, streak, notes);
+  const ctx = buildQuestContext(logs, books, streak, notes, today);
 
   function applyToList(list: Quest[]): Quest[] {
     return list.map((q) => {

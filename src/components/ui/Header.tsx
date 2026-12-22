@@ -47,7 +47,8 @@ export function Header({ gold, level }: Props) {
         <div className="flex items-center gap-1 bg-amber-50 dark:bg-amber-950/30 px-2.5 py-1 rounded-full">
           <span className="text-sm">🪙</span>
           <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-            {gold.toLocaleString()}
+            {/* 형식을 고정한다 — 브라우저 언어에 맡기면 서버가 그린 글자(1,234)와 달라질 수 있다 (예: 독일어 1.234) */}
+            {gold.toLocaleString("en-US")}
           </span>
         </div>
 

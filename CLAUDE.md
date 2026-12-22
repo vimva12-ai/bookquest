@@ -248,6 +248,12 @@ const today = toLocalDateStr(); // 로컬 시간대 기준 YYYY-MM-DD
 
 `toLocalDateStr(date?: Date)` 는 인자 없이 호출하면 오늘, Date 객체를 넘기면 해당 날짜를 로컬 기준으로 변환한다.
 
+**첫 화면(서버에서 그려지는 화면)에 날짜 계산을 넣을 때** — 렌더 중에 `new Date()`·`toLocalDateStr()`을 직접 부르지 않는다. 서버(Cloudflare Workers)는 UTC라서 한국 시간 자정~오전 9시에는 서버의 "오늘"이 어제고, 서버가 그린 글자와 브라우저가 그린 글자가 달라져 React 오류 #418(hydration mismatch)이 난다. (서재의 "N일 남음"·오늘의 퀘스트에서 실제로 났던 문제.)
+- `page.tsx`가 `serverToday`(한국 날짜, `todayInTimeZone()`)를 `AppShell`에 넘기고, `AppShell`은 `useToday(serverToday)`(`src/components/record/useToday.ts`)로 `today`를 얻는다. 이 훅은 `useSyncExternalStore`라서 화면을 이어받는 순간에는 서버와 같은 값을 쓰고, 브라우저 날짜가 다르면 그 직후 오류 없이 브라우저 값으로 바뀐다. 자정이 지나거나 앱으로 돌아와도 바뀐다.
+- 첫 화면의 날짜 계산은 이 `today` 문자열만 쓴다: `LibraryTab`의 `today` prop → `calcDailyTarget(book, today)`, `generateQuests(…, today)`·`applyQuestProgress(…, today)`.
+- 날짜 차이는 `daysBetween(a, b)`(글자만으로 계산), 시각→날짜는 `localDateOfInstant()`(서버에서는 한국 날짜, 브라우저에서는 브라우저 날짜)를 쓴다. 모두 `src/lib/date.ts`에 있다.
+- 모달·기록 탭처럼 서버에서 그려지지 않는 화면은 `toLocalDateStr()`·`useToday()`(인자 없음)를 그대로 써도 된다.
+
 ### 컬러 시스템
 
 포레스트 그린/아이보리 계열 팔레트. CSS 변수는 `globals.css`에 정의:

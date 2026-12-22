@@ -1,7 +1,7 @@
 // 이 파일이 하는 일: 기록 탭의 통합 타임라인·과거의 나 계산 (DOM·DB 없음 — 받은 배열만 합친다)
 // - 날짜 기준: 일기는 record_date, 독서 기록은 reading_logs.date, 메모·완독·칭호는 시각을 로컬 날짜로 바꾼 값
 // - 책 삭제 후 남은 독서 기록(book_id NULL)은 "삭제된 책"으로 묶는다
-import { toLocalDateStr } from "@/lib/date";
+import { daysBetween, toLocalDateStr } from "@/lib/date";
 import { ALL_TITLES } from "@/lib/game/titles";
 import { addDaysStr, monthsAgoStr, noteDate, yearsAgoStr } from "@/lib/journal";
 import { plainNoteText } from "@/lib/wikilinks";
@@ -146,8 +146,4 @@ export function randomPastNote(notes: ReadingNote[], date: string, minDays = 14)
 }
 
 /** 두 날짜 사이 일수 (b - a) */
-export function daysBetween(a: string, b: string): number {
-  const [ay, am, ad] = a.split("-").map(Number);
-  const [by, bm, bd] = b.split("-").map(Number);
-  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
-}
+export { daysBetween }; // 실제 구현은 src/lib/date.ts

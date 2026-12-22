@@ -10,6 +10,7 @@ import { redirect } from "next/navigation";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { getClaimsSafe } from "@/lib/supabase/claims";
 import { AppShell } from "@/components/AppShell";
+import { todayInTimeZone, toLocalDateStr } from "@/lib/date";
 import { WIDGET_CONNECT_PARAM } from "@/lib/android-app";
 import type { Book, CharacterData, ReadingLog } from "@/types/database";
 
@@ -158,6 +159,7 @@ export default async function HomePage({
       initialLogs={(readingLogs as ReadingLog[]) || []}
       userId={userId}
       openWidgetConnect={(await searchParams)[WIDGET_CONNECT_PARAM] !== undefined}
+      serverToday={todayInTimeZone() ?? toLocalDateStr()}
     />
   );
 }

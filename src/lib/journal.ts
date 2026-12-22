@@ -2,7 +2,7 @@
 // - 일기는 reading_notes에 source='journal'로 저장한다 (record_date = 그 일기의 날짜, mood = 기분 1~5)
 //   → 태그 자동 생성·[[링크]]·연결 지도를 메모와 똑같이 쓴다. 하루에 하나 (DB 유니크 인덱스)
 // - 날짜는 모두 로컬 "YYYY-MM-DD" 문자열 (toLocalDateStr). UTC 문자열을 slice하지 않는다 (CLAUDE.md Critical Rules #1)
-import { toLocalDateStr } from "@/lib/date";
+import { parseLocalDate, toLocalDateStr } from "@/lib/date";
 import type { ReadingNote } from "@/types/database";
 
 export type NoteKind = "book" | "external" | "journal";
@@ -38,10 +38,7 @@ export function moodInfo(mood: number | null | undefined) {
 
 const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 
-export function parseLocalDate(dateStr: string): Date {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
+export { parseLocalDate }; // 실제 구현은 src/lib/date.ts (서재·퀘스트도 같이 쓴다)
 
 export function addDaysStr(dateStr: string, n: number): string {
   const d = parseLocalDate(dateStr);

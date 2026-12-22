@@ -4,7 +4,7 @@
 import { useState, useRef, useEffect } from "react";
 import type { Book, Genre, CommunityBookInfo, ReadingLog, ReadingNote } from "@/types/database";
 import { GENRE_INFO } from "@/lib/game/stats";
-import { toLocalDateStr } from "@/lib/date";
+import { daysBetween, toLocalDateStr } from "@/lib/date";
 import { plainNoteText } from "@/lib/wikilinks";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
@@ -310,15 +310,12 @@ function EditBookModal({
 }
 
 // ─── 목표 날짜 → 하루 목표 페이지 계산 ──────────────────
-function calcDailyTarget(book: Book): { pagesPerDay: number; daysLeft: number } | null {
+// today: 오늘(로컬 YYYY-MM-DD). 날짜 글자끼리 계산해서 서버(UTC)에서 그릴 때와 브라우저에서 그릴 때 결과가 같다
+function calcDailyTarget(book: Book, today: string): { pagesPerDay: number; daysLeft: number } | null {
   if (!book.target_date || book.status === "complete") return null;
   const remaining = book.total_pages - book.read_pages;
   if (remaining <= 0) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const target = new Date(book.target_date);
-  target.setHours(0, 0, 0, 0);
-  const daysLeft = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  const daysLeft = daysBetween(today, book.target_date); // target_date는 DATE 칸이라 "YYYY-MM-DD" 그대로다
   // daysLeft: 0 = 오늘 마감, >0 = N일 남음, <0 = 초과
   // 목표일 당일도 읽는 날로 포함하므로 (daysLeft + 1)일로 나눔
   return { pagesPerDay: daysLeft >= 0 ? Math.ceil(remaining / (daysLeft + 1)) : -1, daysLeft };
@@ -335,9 +332,11 @@ function BookCard({
   onEditBook,
   memoCount,
   latestMemo,
+  today,
 }: {
   book: Book;
   todayPagesRead: number;
+  today: string;
   memoCount: number;
   latestMemo?: ReadingNote;
   onRecordPage: (book: Book) => void;
@@ -349,7 +348,7 @@ function BookCard({
   const info = GENRE_INFO[book.genre];
   const progress = book.total_pages > 0 ? (book.read_pages / book.total_pages) * 100 : 0;
   const isComplete = book.status === "complete";
-  const dailyTarget = calcDailyTarget(book);
+  const dailyTarget = calcDailyTarget(book, today);
 
   // 오늘 목표 문구 (목표일이 있을 때만)
   const targetText = !dailyTarget
@@ -1386,11 +1385,12 @@ interface Props {
   onStatChange: (expDelta: number, goldDelta: number, streakDelta: number) => void;
   onMemoChange?: () => void;
   bookNotes?: ReadingNote[]; // 책 메모 (AppShell.notes) — 카드의 메모 개수·최근 메모 표시용
+  today: string; // 오늘(로컬 YYYY-MM-DD) — AppShell의 useToday 값. 화면에 그리는 날짜 계산은 이 값만 쓴다
 }
 
 type FilterType = "all" | "reading" | "complete" | "wishlist";
 
-export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, onMemoChange, bookNotes }: Props) {
+export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, onMemoChange, bookNotes, today }: Props) {
   const supabase = getSupabaseBrowserClient();
   const [filter, setFilter] = useState<FilterType>("all");
   const [recordingBook, setRecordingBook] = useState<Book | null>(null);
@@ -1454,7 +1454,7 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
     });
 
   // 오늘 책별 읽은 페이지 집계 (달성 여부 표시용)
-  const todayStr = toLocalDateStr();
+  const todayStr = today;
   const todayPagesByBook = new Map<string, number>();
   for (const log of logs) {
     if (log.date === todayStr && log.book_id) {
@@ -1698,6 +1698,7 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
               key={book.id}
               book={book}
               todayPagesRead={todayPagesByBook.get(book.id) ?? 0}
+              today={today}
               memoCount={memoStatsByBook.get(book.id)?.count ?? 0}
               latestMemo={memoStatsByBook.get(book.id)?.latest}
               onRecordPage={setRecordingBook}
