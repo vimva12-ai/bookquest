@@ -1,6 +1,6 @@
 // Book Quest 메모 커넥터 — 원격 MCP 서버 (Cloudflare Worker, Streamable HTTP)
 //
-// /mcp                         MCP 엔드포인트 (OAuth 토큰 필요) — 도구: add_memo, list_recent_memos
+// /mcp                         MCP 엔드포인트 (OAuth 토큰 필요) — 도구: add_memo, move_memo_to_book, list_recent_memos
 // /authorize, /callback        연결 확인 화면 + Google 로그인 (auth.ts)
 // /oauth/token, /oauth/register, /.well-known/*   workers-oauth-provider가 자동 처리
 //
