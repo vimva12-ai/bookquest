@@ -5,7 +5,7 @@ interface Props {
   tags: string[];
   onTagClick?: (tag: string) => void;
   activeTag?: string; // 지금 검색 중인 태그 (강조)
-  activeTags?: string[]; // 강조할 태그가 여러 개일 때 (이어서 읽기)
+  activeTags?: string[]; // 강조할 태그가 여러 개일 때 (연결해서 읽기)
   pending?: boolean; // 자동 태그를 만드는 중
   className?: string;
 }

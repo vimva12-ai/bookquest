@@ -5,7 +5,7 @@
 // - 연결 지도: 책·메모·연결을 그래프로 (NoteGraphView)
 // - 메모 본문을 누르면 메모 상세(NoteDetailModal: 연결된 메모·주변 지도), 입력창에서 [[ 로 다른 메모 링크
 // - 검색(본문·책 제목·태그) + 책별 필터 + 태그 칩(누르면 그 태그 메모를 책·외부 구분 없이 모아 보기)
-// - "🧵 이어서 읽기": 태그를 여러 개 골라 메모를 시간순으로 한 줄로 이어 읽기 (TagThreadModal)
+// - "🧵 연결해서 읽기": 태그를 여러 개 골라 메모를 시간순으로 한 줄로 이어 읽기 (TagThreadModal). 연결 지도에서 같은 태그 묶음을 두 번 눌러도 열린다
 // - "🌱 그때의 내 생각": 14일 넘은 메모 하나를 날짜 시드로 골라 위에 보여 준다 (같은 날엔 같은 메모)
 // - 태그는 저장 후 AI가 자동으로 붙인다(useNoteGraph.autoTag). 같은 태그 메모는 카드 아래 "🏷 같은 태그 메모"로 이어진다
 // 외부 메모는 퀘스트·EXP에 반영하지 않는다 (AppShell.refreshNotes가 책 메모만 집계)
@@ -63,7 +63,7 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
   const [toast, setToast] = useState("");
   const [showConnect, setShowConnect] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [threadTags, setThreadTags] = useState<string[] | null>(null); // 🧵 이어서 읽기: 처음 고를 태그 (null이면 닫힘)
+  const [threadTags, setThreadTags] = useState<string[] | null>(null); // 🧵 연결해서 읽기: 처음 고를 태그 (null이면 닫힘)
 
   // 외부 메모 입력/수정/삭제 상태
   const [content, setContent] = useState("");
@@ -522,14 +522,14 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
             </div>
           )}
 
-          {/* 연결을 만드는 태그 (두 메모 이상). 겹치는 태그가 없어도 여러 태그로 읽기는 할 수 있다 */}
+          {/* 연결을 만드는 태그 (두 메모 이상). 겹치는 태그가 없어도 여러 태그를 골라 연결해서 읽을 수 있다 */}
           {(connectingTags.length > 0 || tagIndex.size > 1) && (
             <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide -mx-4 px-4">
               <button
                 onClick={() => setThreadTags(exactTag ? [tagQuery] : [])}
                 className="shrink-0 min-h-8 px-2.5 rounded-full text-[13px] font-medium border border-[#C4933F]/50 text-[#8A6420] dark:text-[#E0B868] hover:bg-[#C4933F]/10 transition-colors"
               >
-                🧵 여러 태그로 읽기
+                🧵 연결해서 읽기
               </button>
               {connectingTags.map(({ tag, count }) => {
                 const on = tagQuery.toLowerCase() === tag.toLowerCase();
@@ -560,7 +560,7 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
                   onClick={() => setThreadTags([tagQuery])}
                   className="flex-shrink-0 min-h-9 px-3 rounded-lg text-[13px] font-medium bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white transition-colors"
                 >
-                  🧵 이어서 읽기
+                  🧵 연결해서 읽기
                 </button>
               )}
             </div>

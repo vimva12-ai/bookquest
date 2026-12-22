@@ -380,6 +380,26 @@ export class ConstellationScene {
     return best;
   }
 
+  /** 화면 좌표에서 radius px 안의 가장 가까운 선 (같은 책 묶음선은 뺀다). accept가 false인 선은 건너뛴다 */
+  hitEdge(sx: number, sy: number, radius: number, accept: (a: string, b: string) => boolean): GraphEdge | null {
+    let best: GraphEdge | null = null;
+    let bestD = radius;
+    this.graph.edges.forEach((e, i) => {
+      if (e.kind === "member" || this.clock < this.growAt[i] + GROW_MS) return; // 아직 그어지는 중인 선도 뺀다
+      const ax = e.a.x * this.cam.k + this.cam.x;
+      const ay = e.a.y * this.cam.k + this.cam.y;
+      const dx = (e.b.x - e.a.x) * this.cam.k;
+      const dy = (e.b.y - e.a.y) * this.cam.k;
+      const t = clamp01(((sx - ax) * dx + (sy - ay) * dy) / Math.max(1e-6, dx * dx + dy * dy));
+      const d = Math.hypot(ax + dx * t - sx, ay + dy * t - sy);
+      if (d <= bestD && accept(e.a.id, e.b.id)) {
+        best = e;
+        bestD = d;
+      }
+    });
+    return best;
+  }
+
   startDrag(node: GraphNode) {
     this.dragNode = node;
     node.fx = node.x;

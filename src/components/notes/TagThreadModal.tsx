@@ -1,4 +1,4 @@
-// 이 파일이 하는 일: "🧵 이어서 읽기" — 태그를 여러 개 골라 그 메모들을 시간순으로 한 줄로 이어 읽는다 (보기 전용)
+// 이 파일이 하는 일: "🧵 연결해서 읽기" — 태그를 여러 개 골라 그 메모들을 시간순으로 한 줄로 이어 읽는다 (보기 전용)
 // - 책 메모·외부 메모·일기를 함께, 글 전체를 보여 준다. 메모를 누르면 메모 상세(NoteDetailModal)
 // - 태그가 2개 이상이면 "하나라도 있는 메모 / 모두 있는 메모"를 고를 수 있다
 // - 고르기·정렬은 src/lib/tag-thread.ts. DB에 저장하지 않고 화면에서 계산한다
@@ -94,14 +94,14 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, on
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="태그로 이어서 읽기"
+        aria-label="태그로 연결해서 읽기"
         className="w-full sm:max-w-lg h-[92dvh] sm:h-[85dvh] bg-[#F5F2ED] dark:bg-[#1A1F1A] rounded-t-3xl sm:rounded-2xl shadow-xl flex flex-col overflow-hidden outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 제목 + 고른 태그 */}
         <div className="flex-shrink-0 px-4 pt-4 pb-3 bg-white dark:bg-[#242B24] border-b border-[#E3DED5] dark:border-[#333D33] flex flex-col gap-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">🧵 이어서 읽기</h2>
+            <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">🧵 연결해서 읽기</h2>
             <button
               onClick={onClose}
               aria-label="닫기"

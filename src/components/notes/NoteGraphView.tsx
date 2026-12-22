@@ -2,7 +2,8 @@
 // - 책은 금백색 기준별, 책 메모는 민트 별, 외부 메모는 살구색 별. 연결이 많을수록 별이 크다
 // - 직접 연결은 가느다란 빛의 실선, 같은 태그는 금빛 점선, 같은 책 묶음은 희미한 파선
 // - 한 손가락 끌기 = 이동(별 위에서 끌면 별을 당김), 두 손가락 = 확대/축소, 휠 = 확대/축소, 별 탭 = 선택
-// - 선택한 메모 카드의 #태그를 누르면 그 태그의 별자리만 밝게 보인다 → 지도 아래 "🧵 이어서 읽기"로 그 메모들을 한 줄로 읽는다
+// - 별이나 금빛 점선을 두 번 탭 = 같은 태그로 이어진 묶음을 "🧵 연결해서 읽기"로 연다 (태그가 여러 개면 지도 위에서 고른다)
+// - 선택한 메모 카드의 #태그를 누르면 그 태그의 별자리만 밝게 보인다 → 지도 아래 "🧵 연결해서 읽기"로 그 메모들을 한 줄로 읽는다
 // 배치·물리는 src/lib/note-graph-layout.ts, 그리기·움직임은 src/lib/note-graph-scene.ts (Canvas 2D)
 "use client";
 
@@ -26,12 +27,15 @@ interface Props {
   refIndex: Map<string, ReadingNote>;
   onLink: (noteId: string) => void;
   onOpen: (noteId: string) => void; // 메모 상세 열기
-  onReadTag: (tag: string) => void; // 이 태그 메모를 이어서 읽기 (TagThreadModal)
+  onReadTag: (tag: string) => void; // 이 태그 메모를 연결해서 읽기 (TagThreadModal)
 }
 
 const TAP_SLOP_PX = 6;
 const TAP_RADIUS_PX = 22; // 이 안에서 가장 가까운 별을 고른다
 const DRAG_RADIUS_PX = 12; // 이 안에서 끌기 시작하면 별을 당긴다 (밖이면 지도 이동)
+const EDGE_TAP_PX = 14; // 두 번 탭으로 선을 고를 때 이 안의 가장 가까운 선
+const DOUBLE_TAP_MS = 450; // 첫 탭에서 손을 뗀 뒤 이 안에 다시 눌렀다 떼면 두 번 탭 (길게 누른 것은 빠진다)
+const DOUBLE_TAP_PX = 30;
 const BOOK_LABEL_CHARS = 10;
 const NOTE_LABEL_CHARS = 14;
 
@@ -44,6 +48,27 @@ function journalStarLabel(recordDate: string | null | undefined) {
 function truncate(s: string, n: number) {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > n ? `${one.slice(0, n)}…` : one;
+}
+
+// 한 번 탭한 기록 — 다음 탭이 두 번 탭인지 볼 때 쓴다. 첫 탭에 카메라가 움직이므로 "무엇을 눌렀는지"는 첫 탭 것을 쓴다
+interface Tap {
+  at: number;
+  x: number;
+  y: number;
+  starId: string | null;
+  pair: [string, string] | null; // 별이 아니라 선을 눌렀을 때 양쪽 메모
+  selectedId: string | null; // 그때 골라져 있던 별
+  tagFocus: string | null; // 그때 켜져 있던 태그 별자리
+}
+
+// 두 번 탭으로 창을 열면, 손을 뗄 때 뒤따라오는 click이 방금 뜬 창(바깥 = 닫기, 메모 = 상세 열기)을 누른다 → 그 한 번만 버린다
+function swallowNextClick() {
+  const stop = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  window.addEventListener("click", stop, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 350);
 }
 
 const ZOOM_BUTTONS = [
@@ -73,6 +98,7 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
   const [onlyLinked, setOnlyLinked] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tagFocus, setTagFocus] = useState<string | null>(null);
+  const [tagPick, setTagPick] = useState<string[] | null>(null); // 두 번 탭한 묶음의 태그가 여러 개일 때 고르기 (빈 배열이면 "없어요" 안내)
 
   // 같은 태그로 이어진 메모 쌍 (직접 연결과 겹치는 쌍은 빼서 실선만 보이게)
   const tagPairs = useMemo(
@@ -231,11 +257,13 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
     dragging?: boolean; // 별을 당기기 시작했는지 (도중에 별이 사라지면 지도 이동으로 바꾸지 않는다)
     pinch?: { dist: number; x: number; y: number };
   }>({ startX: 0, startY: 0, moved: false, tapId: null, dragId: null });
+  const lastTap = useRef<Tap | null>(null);
 
   // 다른 창으로 가면(포인터 끝 이벤트를 못 받을 수 있음) 누르고 있던 상태를 모두 정리
   useEffect(() => {
     function reset() {
       pointers.current.clear();
+      lastTap.current = null;
       gesture.current = { startX: 0, startY: 0, moved: true, tapId: null, dragId: null };
       const scene = sceneRef.current;
       if (scene?.dragging) {
@@ -341,14 +369,78 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
       scene.endDrag();
       kick();
     }
-    if (wasSingle && !gesture.current.moved && !cancelled) handleTap(gesture.current.tapId);
+    if (wasSingle) {
+      const g = gesture.current;
+      const first = lastTap.current;
+      lastTap.current = null;
+      if (!g.moved && !cancelled) {
+        const isDouble =
+          !!first &&
+          e.timeStamp - first.at <= DOUBLE_TAP_MS &&
+          Math.hypot(g.startX - first.x, g.startY - first.y) <= DOUBLE_TAP_PX;
+        if (isDouble && handleDoubleTap(first)) {
+          swallowNextClick();
+        } else {
+          const edge = g.tapId
+            ? null
+            : scene.hitEdge(g.startX, g.startY, EDGE_TAP_PX, (a, b) => sharedTags(a, b).length > 0);
+          lastTap.current = {
+            at: e.timeStamp,
+            x: g.startX,
+            y: g.startY,
+            starId: g.tapId,
+            pair: edge ? [edge.a.id, edge.b.id] : null,
+            selectedId: activeSelectedId,
+            tagFocus: tagFocusIds ? tagFocus : null,
+          };
+          handleTap(g.tapId);
+        }
+      }
+    }
     // 핀치 후 한 손가락이 남으면 그 위치부터 이동을 이어간다
     const rest = [...pointers.current.values()][0];
     if (rest) gesture.current = { startX: rest.x, startY: rest.y, moved: true, tapId: null, dragId: null };
     if (pointers.current.size === 2) gesture.current.pinch = pinchState();
   }
 
+  /** 두 메모에 모두 붙은 태그 */
+  function sharedTags(a: string, b: string): string[] {
+    const na = noteById.get(a);
+    const nb = noteById.get(b);
+    if (!na || !nb) return [];
+    const inB = new Set(noteTags(nb).map((t) => t.toLowerCase()));
+    return noteTags(na).filter((t) => inB.has(t.toLowerCase()));
+  }
+
+  // 두 번 탭 → 같은 태그로 이어진 묶음을 한 줄로 읽는다. 읽을 묶음이 없으면(별자리가 꺼진 채 책·빈 하늘) false → 보통 탭으로 처리
+  function handleDoubleTap(first: Tap): boolean {
+    const idsOf = (tag: string) => tagIndex.get(tag.toLowerCase()) ?? [];
+    const note = first.starId ? noteById.get(first.starId) : undefined;
+    // 태그 별자리가 켜져 있으면 어디를 두 번 눌러도(별 사이 빈 곳 포함) 그 별자리를 읽는다.
+    // 별자리 밖의 메모를 눌렀을 때만 그 메모의 태그로 읽는다
+    const focused = first.tagFocus && (!note || idsOf(first.tagFocus).includes(note.id)) ? first.tagFocus : null;
+    const tags = focused
+      ? [focused]
+      : note
+        ? noteTags(note).filter((t) => idsOf(t).length >= 2)
+        : first.pair
+          ? sharedTags(...first.pair)
+          : [];
+    if (!note && tags.length === 0) return false;
+    // 첫 탭이 끄거나 바꾼 선택·별자리를 되돌려 둔다
+    setSelectedId(note?.id ?? first.selectedId);
+    if (focused) setTagFocus(focused);
+    if (tags.length === 1) {
+      setTagPick(null);
+      onReadTag(tags[0]);
+    } else {
+      setTagPick(tags);
+    }
+    return true;
+  }
+
   function handleTap(id: string | null) {
+    setTagPick(null);
     if (!id) {
       // 빈 하늘 → 전체로 돌아가기
       setSelectedId(null);
@@ -367,6 +459,7 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
 
   // 태그 별자리 켜기/끄기. 켤 때는 그 태그의 별이 모두 보이게 카메라를 옮긴다
   function toggleTagFocus(tag: string) {
+    setTagPick(null);
     if (tagFocus?.toLowerCase() === tag.toLowerCase()) {
       setTagFocus(null);
       return;
@@ -394,6 +487,7 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
     setOnlyLinked((x) => !x);
     setSelectedId(null);
     setTagFocus(null);
+    setTagPick(null);
   }
 
   // 선택한 메모와 금색 점선(같은 태그)으로 이어진 메모 수
@@ -401,6 +495,8 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
     ? tagPairs.filter((p) => p.a === selectedNote.id || p.b === selectedNote.id).length
     : 0;
   const selectedTags = selectedNote ? noteTags(selectedNote) : [];
+  // 고르는 동안 메모·태그가 바뀌면 더는 묶음이 아닌 태그를 뺀다
+  const pickTags = tagPick?.filter((t) => (tagIndex.get(t.toLowerCase())?.length ?? 0) >= 2);
 
   return (
     <div className="flex flex-col gap-3">
@@ -508,6 +604,44 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
           </div>
         )}
 
+        {/* 두 번 탭한 묶음에 태그가 여러 개 → 어느 태그로 읽을지 고르기 */}
+        {hasNodes && pickTags && (
+          <div
+            role="group"
+            aria-label="연결해서 읽을 태그 고르기"
+            className="absolute left-3 right-3 bottom-8 z-10 rounded-2xl p-3 bg-[#0B1D1A]/90 ring-1 ring-inset ring-[#E2BF80]/30 backdrop-blur-sm"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[13px] font-medium text-[#FFE9B0]">
+                {pickTags.length > 0 ? "🧵 어떤 태그로 연결해서 읽을까요?" : "같은 태그가 붙은 다른 메모가 아직 없어요"}
+              </p>
+              <button
+                onClick={() => setTagPick(null)}
+                aria-label="태그 고르기 닫기"
+                className="flex-shrink-0 w-8 h-8 -my-1 -mr-1 rounded-full text-sm text-[#CFE3D9]/75 hover:text-white hover:bg-white/10"
+              >
+                ✕
+              </button>
+            </div>
+            {pickTags.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5 max-h-32 overflow-y-auto overscroll-contain">
+                {pickTags.map((tag) => (
+                  <button
+                    key={tag.toLowerCase()}
+                    onClick={() => {
+                      setTagPick(null);
+                      onReadTag(tag);
+                    }}
+                    className="min-h-9 px-3 rounded-full text-[13px] font-medium text-[#FFE9B0] bg-[#E2BF80]/15 ring-1 ring-inset ring-[#E2BF80]/30 hover:bg-[#E2BF80]/25"
+                  >
+                    #{tag} <span className="opacity-70">{tagIndex.get(tag.toLowerCase())?.length ?? 0}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* 범례 */}
         {hasNodes && (
           <div
@@ -548,7 +682,7 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
           onClick={() => onReadTag(tagFocus)}
           className="min-h-11 px-4 rounded-xl text-sm font-medium bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white transition-colors"
         >
-          🧵 #{tagFocus} 메모 {tagFocusIds.size}개 이어서 읽기
+          🧵 #{tagFocus} 메모 {tagFocusIds.size}개 연결해서 읽기
         </button>
       )}
 
@@ -601,9 +735,16 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
         </div>
       ) : (
         hasNodes && (
-          <p className="text-[11px] text-gray-400 dark:text-gray-500 text-center">
-            별을 누르면 메모가 보여요 · 별을 끌어 당겨 보세요 · 두 손가락으로 확대
-          </p>
+          <div className="flex flex-col gap-1 text-center">
+            {tagPairs.length > 0 && (
+              <p className="text-[13px] text-gray-600 dark:text-gray-300 break-keep">
+                🧵 별이나 점선을 <b>두 번 누르면</b> 같은 태그끼리 읽어요
+              </p>
+            )}
+            <p className="text-[11px] text-gray-400 dark:text-gray-500">
+              별을 누르면 메모가 보여요 · 별을 끌어 당겨 보세요 · 두 손가락으로 확대
+            </p>
+          </div>
         )
       )}
     </div>
