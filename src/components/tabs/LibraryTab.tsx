@@ -15,6 +15,7 @@ import {
   GOLD_BONUS_FAST_COMPLETE,
 } from "@/lib/game/exp";
 import { MemoModal } from "@/components/tabs/MemoModal";
+import { positionLabel } from "@/lib/memo-position";
 
 // ─── 카카오 API 응답 타입 ────────────────────────────────
 interface KakaoBook {
@@ -73,10 +74,12 @@ function GenreChip({
 // ─── 책 삭제 확인 모달 ──────────────────────────────────
 function DeleteConfirmModal({
   book,
+  memoCount,
   onClose,
   onConfirm,
 }: {
   book: Book;
+  memoCount: number;
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }) {
@@ -101,8 +104,12 @@ function DeleteConfirmModal({
         <p className="text-sm text-gray-600 dark:text-gray-400 mb-1 truncate">
           &ldquo;{book.title}&rdquo;을(를) 서재에서 삭제할까요?
         </p>
-        <p className="text-xs text-[#5B8C5A] dark:text-[#6BA368] mb-5">
+        <p className="text-xs text-[#5B8C5A] dark:text-[#6BA368] mb-1">
           읽은 페이지 기록과 EXP·골드·스탯은 그대로 유지됩니다.
+        </p>
+        {/* reading_notes.book_id는 ON DELETE CASCADE. 화면이 열린 뒤 커넥터로 들어온 메모는 개수에 없을 수 있어 0개여도 알린다 */}
+        <p className="text-xs text-[#B85C4A] dark:text-[#E08A78] mb-5">
+          이 책의 메모{memoCount > 0 ? ` ${memoCount}개` : ""}도 함께 지워지고, 되돌릴 수 없어요.
         </p>
         <div className="flex gap-2">
           <button
@@ -452,7 +459,7 @@ function BookCard({
               <span className="text-xs text-[#5B8C5A] dark:text-[#6BA368]">열기 ›</span>
             </span>
             <span className="block text-[13px] leading-5 text-gray-600 dark:text-gray-300 truncate mt-0.5">
-              {latestMemo.page ? <span className="text-gray-500 dark:text-gray-400">p.{latestMemo.page} · </span> : null}
+              {positionLabel(latestMemo) ? <span className="text-gray-500 dark:text-gray-400">{positionLabel(latestMemo)} · </span> : null}
               {plainNoteText(latestMemo.content)}
             </span>
           </>
@@ -1733,6 +1740,7 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
       {deletingBook && (
         <DeleteConfirmModal
           book={deletingBook}
+          memoCount={memoStatsByBook.get(deletingBook.id)?.count ?? 0}
           onClose={() => setDeletingBook(null)}
           onConfirm={handleDeleteBook}
         />

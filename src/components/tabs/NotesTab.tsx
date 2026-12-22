@@ -1,6 +1,7 @@
 // 이 파일이 하는 일: 노트 탭 — 책 메모 / 외부 메모를 나눠 보여주고, 메모끼리 연결(링크)한다
 // - 책 메모: 서재의 📝 메모(MemoModal)에서 작성. 여기서는 보기 + 연결만
 // - 외부 메모: 책과 무관한 메모. 여기서 직접 추가/수정/삭제하거나, Claude 커넥터(/api/mcp)로 들어온다
+//   "📖 책으로"를 누르면 내 책의 메모로 옮긴다 (같은 행의 소속만 바꾸므로 쓴 시각·태그·연결은 그대로 — MoveToBookModal)
 // - 연결 지도: 책·메모·연결을 그래프로 (NoteGraphView)
 // - 메모 본문을 누르면 메모 상세(NoteDetailModal: 연결된 메모·주변 지도), 입력창에서 [[ 로 다른 메모 링크
 // - 검색(본문·책 제목·태그) + 책별 필터 + 태그 칩(누르면 그 태그 메모를 책·외부 구분 없이 모아 보기)
@@ -13,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyNoteDate, linkWikiTargets, noteOriginLabel, sourceAppLabel } from "@/lib/notes";
+import { positionLabel, usualUnit, type MemoPosition } from "@/lib/memo-position";
 import { cleanTags, matchesTagQuery, noteTags, tagRelated, topTags } from "@/lib/tags";
 import { plainNoteText } from "@/lib/wikilinks";
 import { toLocalDateStr } from "@/lib/date";
@@ -23,12 +25,14 @@ import { LinkedNotes } from "@/components/notes/LinkedNotes";
 import { ClaudeConnectModal } from "@/components/notes/ClaudeConnectModal";
 import { NoteGraphView } from "@/components/notes/NoteGraphView";
 import { NoteDetailModal } from "@/components/notes/NoteDetailModal";
+import { MoveToBookModal } from "@/components/notes/MoveToBookModal";
 import { NoteText } from "@/components/notes/NoteText";
 import { TagThreadModal } from "@/components/notes/TagThreadModal";
 import { WikiTextarea } from "@/components/notes/WikiTextarea";
 import type { Book, NoteSource, ReadingNote } from "@/types/database";
 
 const LOOKBACK_MIN_DAYS = 14;
+const UNDO_MOVE_MS = 8000; // 책으로 옮긴 뒤 "되돌리기"를 보여 주는 시간
 
 // 같은 날짜면 같은 값 (그때의 내 생각 고르기)
 function dateSeed(dateStr: string): number {
@@ -46,9 +50,10 @@ function daysSince(iso: string, today: string): number {
 interface Props {
   userId: string;
   books: Book[];
+  onMemoChange?: () => void; // 책 메모가 늘었을 때 (서재 카드의 메모 수·메모 퀘스트 갱신)
 }
 
-export function NotesTab({ userId, books }: Props) {
+export function NotesTab({ userId, books, onMemoChange }: Props) {
   const { notes, links, linkMap, noteById, refIndex, tagIndex, taggingIds, autoTag, loading, reload, toggleLink } =
     useNoteGraph(userId);
   const bookTitleById = useMemo(() => new Map(books.map((b) => [b.id, b.title])), [books]);
@@ -68,6 +73,8 @@ export function NotesTab({ userId, books }: Props) {
   const [editTags, setEditTags] = useState("");
   const [editTagsStart, setEditTagsStart] = useState(""); // 수정 시작 때의 태그 (건드렸는지 비교용)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [movingId, setMovingId] = useState<string | null>(null); // 📖 책으로 옮길 외부 메모
+  const [moved, setMoved] = useState<{ noteId: string; book: Book } | null>(null); // 방금 옮긴 메모 (되돌리기용)
 
   // 검색·필터
   const [query, setQuery] = useState("");
@@ -80,6 +87,7 @@ export function NotesTab({ userId, books }: Props) {
   const bookNotes = notes.filter((n) => n.source === "book");
   const externalNotes = notes.filter((n) => n.source === "external");
   const pickerNote = pickerNoteId ? noteById.get(pickerNoteId) : undefined;
+  const movingNote = movingId ? noteById.get(movingId) : undefined;
 
   // 메모가 있는 책 (최근 메모 순) — 책별 필터 칩
   const booksWithNotes = useMemo(() => {
@@ -126,6 +134,7 @@ export function NotesTab({ userId, books }: Props) {
   }, [notes, today]);
 
   const closeThread = useCallback(() => setThreadTags(null), []);
+  const closeMove = useCallback(() => setMovingId(null), []);
 
   function searchTag(tag: string) {
     setQuery(`#${tag}`);
@@ -137,6 +146,12 @@ export function NotesTab({ userId, books }: Props) {
     const t = setTimeout(() => setToast(""), 2500);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    if (!moved) return;
+    const t = setTimeout(() => setMoved(null), UNDO_MOVE_MS);
+    return () => clearTimeout(t);
+  }, [moved]);
 
   async function handleAdd() {
     if (!content.trim()) return;
@@ -177,12 +192,18 @@ export function NotesTab({ userId, books }: Props) {
     // 태그 칸 마이그레이션 전이면(undefined) 보내지 않고, 태그 입력을 건드리지 않았으면 그대로 둔다 (NULL이면 AI가 채움)
     // (수정 중에 AI 태그가 도착해도 지우지 않게 "수정 시작 때 값"과 비교)
     const tagsChanged = original?.tags !== undefined && editTags.trim().replace(/\s+/g, " ") !== editTagsStart;
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("reading_notes")
       .update({ content: text, ...(tagsChanged ? { tags: cleanTags(editTags.split(/[\s,#]+/)) } : {}) })
-      .eq("id", editingId);
+      .eq("id", editingId)
+      .eq("source", "external") // 다른 기기에서 책으로 옮긴 메모를 예전 화면에서 덮어쓰지 않게
+      .select("id");
     if (error) {
       setToast("수정하지 못했어요");
+      return;
+    }
+    if (!data?.length) {
+      setToast("다른 곳에서 이미 옮겼거나 지운 메모예요"); // 고친 글을 잃지 않게 입력창은 닫지 않는다
       return;
     }
     const failed = await linkWikiTargets(supabase, userId, editingId, text, refIndex, linkMap);
@@ -193,13 +214,66 @@ export function NotesTab({ userId, books }: Props) {
 
   async function handleDelete(id: string) {
     // 연결(note_links)은 DB에서 ON DELETE CASCADE로 함께 삭제됨
-    const { error } = await getSupabaseBrowserClient().from("reading_notes").delete().eq("id", id);
+    // 외부 메모일 때만 지운다 — 다른 기기에서 이미 책으로 옮긴 메모를 예전 화면에서 지우지 않게
+    const { data, error } = await getSupabaseBrowserClient()
+      .from("reading_notes")
+      .delete()
+      .eq("id", id)
+      .eq("source", "external")
+      .select("id");
     setDeleteConfirmId(null);
     if (error) {
       setToast("삭제하지 못했어요");
       return;
     }
+    if (!data?.length) setToast("다른 곳에서 이미 옮겼거나 지운 메모예요");
     await reload();
+  }
+
+  // 외부 메모 → 책 메모. 외부 메모일 때만 바뀌므로 다른 기기에서 이미 옮겼거나 지웠으면 0줄이 된다
+  async function handleMove(noteId: string, book: Book, position: MemoPosition): Promise<string | null> {
+    const { data, error } = await getSupabaseBrowserClient()
+      .from("reading_notes")
+      .update({
+        source: "book",
+        book_id: book.id,
+        page: position.page,
+        ...(position.percent !== null ? { percent: position.percent } : {}),
+      })
+      .eq("id", noteId)
+      .eq("user_id", userId)
+      .eq("source", "external")
+      .select("id");
+    if (error) return "옮기지 못했어요. 잠시 뒤 다시 눌러 주세요";
+    setMovingId(null);
+    if (data?.length) setMoved({ noteId, book });
+    else setToast("다른 곳에서 이미 옮겼거나 지운 메모예요");
+    await reload();
+    onMemoChange?.();
+    return null;
+  }
+
+  // 방금 옮긴 메모를 다시 외부 메모로 (그사이 다른 책으로 바뀌었거나 지워졌으면 건드리지 않는다)
+  async function handleUndoMove() {
+    if (!moved) return;
+    const { noteId, book } = moved;
+    setMoved(null);
+    const { data, error } = await getSupabaseBrowserClient()
+      .from("reading_notes")
+      .update({
+        source: "external",
+        book_id: null,
+        page: null,
+        ...(noteById.get(noteId)?.percent !== undefined ? { percent: null } : {}),
+      })
+      .eq("id", noteId)
+      .eq("user_id", userId)
+      .eq("source", "book")
+      .eq("book_id", book.id)
+      .select("id");
+    setToast(!error && data?.length ? "외부 메모로 되돌렸어요" : "되돌리지 못했어요");
+    await reload();
+    onMemoChange?.();
   }
 
   async function handleToggleLink(targetId: string, currentlyLinked: boolean) {
@@ -241,7 +315,9 @@ export function NotesTab({ userId, books }: Props) {
           >
             {title}
           </span>
-          {note.page ? <span className="flex-shrink-0 text-xs font-medium text-gray-500 dark:text-gray-400">p.{note.page}</span> : null}
+          {positionLabel(note) && (
+            <span className="flex-shrink-0 text-xs font-medium text-gray-500 dark:text-gray-400">{positionLabel(note)}</span>
+          )}
         </div>
 
         {editingId === note.id ? (
@@ -323,6 +399,12 @@ export function NotesTab({ userId, books }: Props) {
                     </button>
                     {isExternal && (
                       <>
+                        <button
+                          onClick={() => setMovingId(note.id)}
+                          className={`${actionCls} text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10`}
+                        >
+                          📖 책으로
+                        </button>
                         <button
                           onClick={() => {
                             setEditingId(note.id);
@@ -610,7 +692,32 @@ export function NotesTab({ userId, books }: Props) {
         />
       )}
 
+      {movingNote && (
+        <MoveToBookModal
+          note={movingNote}
+          books={books}
+          unitForBook={(bookId) => usualUnit(notes.filter((n) => n.book_id === bookId))}
+          onMove={(book, position) => handleMove(movingNote.id, book, position)}
+          onClose={closeMove}
+        />
+      )}
+
       {showConnect && <ClaudeConnectModal userId={userId} onClose={() => setShowConnect(false)} />}
+
+      {moved && !toast && (
+        <div
+          role="status"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[70] flex items-center gap-1 w-max max-w-[calc(100vw-2rem)] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-[13px] pl-4 pr-1.5 py-1 rounded-full shadow-lg"
+        >
+          <span className="truncate">「{moved.book.title}」 메모로 옮겼어요</span>
+          <button
+            onClick={handleUndoMove}
+            className="flex-shrink-0 min-h-9 px-3 rounded-full font-semibold text-[#A9D8A6] dark:text-[#3D5A3E] hover:bg-white/10 dark:hover:bg-black/10"
+          >
+            되돌리기
+          </button>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[70] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg whitespace-nowrap">

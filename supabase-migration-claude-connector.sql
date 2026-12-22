@@ -1,6 +1,8 @@
 -- Claude 커넥터(원격 MCP 서버 /api/mcp) 연동
 -- 전제: supabase-migration-memo-links.sql 적용 완료 (reading_notes.source / note_links 필요)
 -- 여러 번 실행해도 안전하도록 작성
+-- ⚠️ 단, 9번(supabase-migration-journal.sql)을 적용한 뒤에 이 파일을 다시 실행하면 커넥터로 일기가 보이게 된다
+--    (여기 있는 mcp_search_memos·mcp_link_memos는 일기를 모르는 예전 정의). 그때는 바로 9번 → 11번(memo-move-percent) 순서로 다시 실행한다.
 --
 -- 구조:
 --   사용자가 노트 탭에서 "Claude 연결 토큰"을 만들면 원문 토큰은 한 번만 화면에 보여주고

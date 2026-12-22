@@ -12,7 +12,9 @@ import { NoteDetailModal } from "@/components/notes/NoteDetailModal";
 import { NoteText } from "@/components/notes/NoteText";
 import { WikiTextarea } from "@/components/notes/WikiTextarea";
 import { TagChips } from "@/components/notes/TagChips";
+import { PositionInput } from "@/components/notes/PositionInput";
 import { friendlyNoteDate, linkWikiTargets } from "@/lib/notes";
+import { parsePosition, positionInputOf, positionLabel, usualUnit, type PositionUnit } from "@/lib/memo-position";
 import { cleanTags, noteTags, tagRelated } from "@/lib/tags";
 import { plainNoteText } from "@/lib/wikilinks";
 import type { Book, ReadingNote } from "@/types/database";
@@ -51,14 +53,18 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
 
   // 입력 상태
   const [content, setContent] = useState("");
-  const [page, setPage] = useState<string>("");
+  const [positionText, setPositionText] = useState("");
+  const [pickedUnit, setPickedUnit] = useState<PositionUnit | null>(null); // 직접 고른 단위 (null이면 이 책에서 쓰던 단위)
+  const bookUnit = useMemo(() => usualUnit(memos), [memos]);
+  const positionUnit = pickedUnit ?? bookUnit;
   const [isPublic, setIsPublic] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // 수정 상태
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState("");
-  const [editPage, setEditPage] = useState<string>("");
+  const [editPositionText, setEditPositionText] = useState("");
+  const [editUnit, setEditUnit] = useState<PositionUnit>("page");
   const [editIsPublic, setEditIsPublic] = useState(false);
   const [editTags, setEditTags] = useState("");
   const [editTagsStart, setEditTagsStart] = useState(""); // 수정 시작 때의 태그 (건드렸는지 비교용)
@@ -93,6 +99,11 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
 
   async function handleAdd() {
     if (!content.trim()) return;
+    const position = parsePosition(positionUnit, positionText);
+    if ("error" in position) {
+      setShareToast(position.error);
+      return;
+    }
     setSaving(true);
 
     const text = content.trim();
@@ -102,7 +113,8 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
         user_id: userId,
         book_id: book.id,
         content: text,
-        page: page ? parseInt(page) : null,
+        page: position.page,
+        ...(position.percent !== null ? { percent: position.percent } : {}),
         is_public: isPublic,
       })
       .select("id")
@@ -116,7 +128,7 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     if (failed) setShareToast("[[링크]] 일부를 연결하지 못했어요");
 
     setContent("");
-    setPage("");
+    setPositionText("");
     setIsPublic(false);
     setSaving(false);
     await fetchMemos();
@@ -126,8 +138,14 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
   }
 
   async function handleDelete(id: string) {
-    await supabase.from("reading_notes").delete().eq("id", id);
+    // 이 책의 메모일 때만 지운다 — 다른 기기에서 "되돌리기"로 외부 메모가 된 것을 예전 화면에서 지우지 않게
+    const { data, error } = await supabase.from("reading_notes").delete().eq("id", id).eq("book_id", book.id).select("id");
     setDeleteConfirmId(null);
+    if (error) {
+      setShareToast("삭제하지 못했어요");
+      return;
+    }
+    if (!data?.length) setShareToast("다른 곳에서 이미 옮겼거나 지운 메모예요");
     await fetchMemos();
     await graph.reload();
     onMemoCountChange?.();
@@ -136,7 +154,9 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
   function startEdit(memo: ReadingNote) {
     setEditingId(memo.id);
     setEditContent(memo.content);
-    setEditPage(memo.page?.toString() || "");
+    const position = positionInputOf(memo);
+    setEditPositionText(position.text);
+    setEditUnit(position.unit ?? bookUnit);
     setEditIsPublic(memo.is_public);
     const startTags = (liveNote(memo).tags ?? []).join(" ");
     setEditTags(startTags);
@@ -150,6 +170,11 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
 
   async function handleEditSave() {
     if (!editingId || !editContent.trim()) return;
+    const position = parsePosition(editUnit, editPositionText);
+    if ("error" in position) {
+      setShareToast(position.error);
+      return;
+    }
     const text = editContent.trim();
     const original = memos.find((m) => m.id === editingId);
     const liveTags = original ? liveNote(original).tags : undefined;
@@ -159,14 +184,20 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     // 나만 → 공개로 바꾸는데 태그를 직접 정하지 않았으면, 비공개 메모의 태그를 후보로 만든 AI 태그가
     // 함께 공개되지 않게 비우고 공개 후보로 다시 만든다 (공개 메모 행은 누구나 읽을 수 있음)
     const retagForPublic = liveTags !== undefined && !tagsChanged && editIsPublic && original?.is_public === false;
-    const { error } = await supabase.from("reading_notes").update({
+    const { data, error } = await supabase.from("reading_notes").update({
       content: text,
-      page: editPage ? parseInt(editPage) : null,
+      page: position.page,
+      // percent 칸이 아직 없는 DB(undefined)에서는 퍼센트를 적었을 때만 보낸다
+      ...(original?.percent !== undefined || position.percent !== null ? { percent: position.percent } : {}),
       is_public: editIsPublic,
       ...(tagsChanged ? { tags: cleanTags(editTags.split(/[\s,#]+/)) } : retagForPublic ? { tags: null } : {}),
-    }).eq("id", editingId);
+    }).eq("id", editingId).eq("book_id", book.id).select("id");
     if (error) {
       setShareToast("수정하지 못했어요");
+      return;
+    }
+    if (!data?.length) {
+      setShareToast("다른 곳에서 이미 옮겼거나 지운 메모예요"); // 고친 글을 잃지 않게 입력창은 닫지 않는다
       return;
     }
     const failed = await linkWikiTargets(supabase, userId, editingId, text, graph.refIndex, graph.linkMap);
@@ -185,8 +216,8 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
   }
 
   function buildShareText(memo: ReadingNote): string {
-    const pageStr = memo.page ? ` p.${memo.page}` : "";
-    return `📖 「${book.title}」${pageStr}\n\n"${plainNoteText(memo.content)}"\n\n— Book Quest에서 기록 중 📚`;
+    const position = positionLabel(memo);
+    return `📖 「${book.title}」${position ? ` ${position}` : ""}\n\n"${plainNoteText(memo.content)}"\n\n— Book Quest에서 기록 중 📚`;
   }
 
   async function handleShare(memo: ReadingNote) {
@@ -209,8 +240,6 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     }
   }
 
-  const pageInputCls =
-    "w-20 min-h-9 text-sm bg-gray-50 dark:bg-[#1A1F1A] border border-gray-200 dark:border-gray-700 rounded-lg px-2 focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-700 dark:text-gray-200 placeholder:text-gray-500 dark:placeholder:text-gray-400";
   const actionCls = "min-h-9 px-2.5 rounded-lg text-[13px] font-medium transition-colors";
 
   return (
@@ -252,17 +281,12 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
             toolbar={{
               start: (
                 <>
-                  {/* 쪽수 (선택) */}
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    value={page}
-                    onChange={(e) => setPage(e.target.value)}
-                    placeholder="쪽수"
-                    aria-label="쪽수 (선택)"
-                    min={1}
-                    max={book.total_pages}
-                    className={pageInputCls}
+                  {/* 위치: 쪽수 또는 % (선택) */}
+                  <PositionInput
+                    unit={positionUnit}
+                    text={positionText}
+                    onUnitChange={setPickedUnit}
+                    onTextChange={setPositionText}
                   />
                   {/* 공개 여부 */}
                   <button
@@ -325,16 +349,11 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
                         toolbar={{
                           start: (
                             <>
-                              <input
-                                type="number"
-                                inputMode="numeric"
-                                value={editPage}
-                                onChange={(e) => setEditPage(e.target.value)}
-                                placeholder="쪽수"
-                                aria-label="쪽수 (선택)"
-                                min={1}
-                                max={book.total_pages}
-                                className={pageInputCls}
+                              <PositionInput
+                                unit={editUnit}
+                                text={editPositionText}
+                                onUnitChange={setEditUnit}
+                                onTextChange={setEditPositionText}
                               />
                               <button
                                 type="button"
@@ -382,8 +401,11 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
                     <div>
                       <div className="flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
                         <span>
-                          {memo.page ? <b className="font-semibold text-[#3D5A3E] dark:text-[#6BA368]">p.{memo.page}</b> : null}
-                          {memo.page ? " · " : ""}
+                          {positionLabel(memo) ? (
+                            <>
+                              <b className="font-semibold text-[#3D5A3E] dark:text-[#6BA368]">{positionLabel(memo)}</b> ·{" "}
+                            </>
+                          ) : null}
                           {friendlyNoteDate(memo.created_at)}
                         </span>
                         <span>{memo.is_public ? "🌍 공개" : "🔒 나만"}</span>

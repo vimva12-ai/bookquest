@@ -388,7 +388,7 @@ export function AppShell({
             <RecordTab userId={userId} books={books} logs={logs} titles={character.titles} />
           )}
           {activeTab === "notes" && (
-            <NotesTab userId={userId} books={books} />
+            <NotesTab userId={userId} books={books} onMemoChange={refreshNotes} />
           )}
           {activeTab === "character" && (
             <CharacterTab

@@ -48,8 +48,17 @@ function createBackend(token: string): McpBackend {
       await rpc("mcp_check_token", {});
     },
     addMemo: (content) => rpc("mcp_add_memo", { p_content: content, p_source_app: "claude" }),
-    addBookMemo: (book, content, page) =>
-      rpc("mcp_add_book_memo", { p_book: book, p_content: content, p_page: page, p_source_app: "claude" }),
+    addBookMemo: (book, content, { page, percent }) =>
+      rpc("mcp_add_book_memo", {
+        p_book: book,
+        p_content: content,
+        p_page: page,
+        p_source_app: "claude",
+        // 퍼센트를 쓸 때만 보낸다 → 퍼센트 SQL을 적용하기 전의 DB에서도 쪽수 메모는 저장된다
+        ...(percent !== null ? { p_percent: percent } : {}),
+      }),
+    moveMemoToBook: (memoId, book, { page, percent }) =>
+      rpc("mcp_move_memo_to_book", { p_memo_id: memoId, p_book: book, p_page: page, p_percent: percent }),
     searchMemos: (query, limit) => rpc("mcp_search_memos", { p_query: query, p_limit: limit }),
     listBooks: () => rpc("mcp_list_books", {}),
     linkMemos: (a, b) => rpc("mcp_link_memos", { p_memo_a: a, p_memo_b: b }),

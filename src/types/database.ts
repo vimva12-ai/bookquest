@@ -112,6 +112,8 @@ export interface ReadingNote {
   book_id: string | null;   // 외부 메모는 null
   content: string;
   page: number | null;
+  // 전자책 위치(0~100 정수). page와 둘 중 하나만. supabase-migration-memo-move-percent.sql 적용 전에는 칸이 없어 undefined
+  percent?: number | null;
   is_public: boolean;
   source: NoteSource;
   source_app: string | null; // 외부 메모를 보낸 앱 ('manual' | 'claude' | 'pickle' | ...)

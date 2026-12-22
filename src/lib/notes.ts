@@ -4,6 +4,7 @@ import type { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { NoteLink, ReadingNote } from "@/types/database";
 import { noteRef, wikiRefs } from "@/lib/wikilinks";
 import { dayLabel } from "@/lib/journal";
+import { positionLabel } from "@/lib/memo-position";
 
 type SupabaseBrowser = ReturnType<typeof getSupabaseBrowserClient>;
 
@@ -123,12 +124,13 @@ export function sourceAppLabel(app: string | null): string {
   return SOURCE_APP_LABELS[app] ?? app;
 }
 
-// 메모 한 줄 라벨: 책 메모는 "책 제목 · p.12", 외부 메모는 "외부 · 직접 입력", 일기는 "일기 · 12월 22일 (화)"
+// 메모 한 줄 라벨: 책 메모는 "책 제목 · p.12"(전자책은 "책 제목 · 37%"), 외부 메모는 "외부 · 직접 입력", 일기는 "일기 · 12월 22일 (화)"
 export function noteOriginLabel(note: ReadingNote, bookTitleById: Map<string, string>): string {
   if (note.source === "journal") return note.record_date ? `일기 · ${dayLabel(note.record_date)}` : "일기";
   if (note.source === "external") return `외부 · ${sourceAppLabel(note.source_app)}`;
   const title = (note.book_id && bookTitleById.get(note.book_id)) || "삭제된 책";
-  return note.page ? `${title} · p.${note.page}` : title;
+  const position = positionLabel(note);
+  return position ? `${title} · ${position}` : title;
 }
 
 // 메모 카드용 날짜: 오늘 22:10 / 어제 22:10 / 12월 20일 / (다른 해) 2025년 12월 20일
