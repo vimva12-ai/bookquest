@@ -31,7 +31,11 @@ cd android && ./gradlew assembleRelease  # 안드로이드 APK (JDK 21, ~/Librar
 
 ## 프리뷰 정책
 
-**preview_start는 stop hook 때문에 항상 실행**하되, 스크린샷이나 UI 검증 결과를 사용자에게 보여줄 필요 없다. 이 앱은 Google OAuth 로그인이 필요해 프리뷰에서 실제 화면을 볼 수 없다. **빌드/타입체크 통과 여부만 확인하고 종료**한다.
+모든 변경은 `npx tsc --noEmit`과 `npm run build` 통과를 확인한다. 프리뷰는 아래 기준으로 더한다 (겹치면 위쪽 줄이 우선).
+
+- **배포·Workers 런타임에 관련된 변경**(화면에 안 보여도)은 "Cloudflare Workers Preview"로 확인한다 (`next dev`는 Workers 런타임이 아니다). 이 설정은 이미 만들어 둔 빌드 결과만 띄우므로 **먼저 `npx opennextjs-cloudflare build`를 실행**한다 — 안 하면 고치기 전 코드를 보게 된다. 배포 섹션의 "로컬 확인" 참고.
+- **화면에 보이는 변경**(UI·페이지 동작)은 프리뷰로 확인한다. `.claude/launch.json`의 두 설정 모두 3000번 포트를 쓰고, 이 포트는 Supabase 허용 목록에 있어 Google 로그인까지 된다. 로그인은 사용자가 프리뷰 창에서 직접 한다. 로그인 뒤 화면을 확인하지 못했으면 확인했다고 하지 말고 그렇게 알린다.
+- **그 밖의 변경**(문서·주석·SQL·타입 등)은 프리뷰 확인이 필요 없다. 세션 훅이 `preview_start`를 요구하면 켜진 것만 확인하고 끈다.
 
 ## Architecture Overview
 
@@ -102,7 +106,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 9. `supabase-migration-journal.sql` — 하루 기록·주간 회고. `reading_notes.record_date/mood` 칸, `source` CHECK에 `'journal'` 추가, 공개 읽기 정책("Public notes are readable")이 **이미 있는 DB에서만** 그 정책에서 일기 제외(운영 DB에는 이 정책이 없고 메모는 본인만 읽는다 — 새로 만들면 공개 표시 메모가 남에게 열리므로 만들지 않는다), 커넥터 함수 `mcp_search_memos`/`mcp_link_memos`에서 일기 제외(Claude·피클이 일기를 읽거나 잇지 못함), `weekly_reviews` 테이블, `users.journal_ai`(일기를 AI에 보낼지), `weekly_review_attempts` + `reserve_weekly_review()`(AI 회고 하루 6번 제한). 8번 다음에 실행. **코드 배포 전에 먼저 실행** — 안 하면 일기 저장이 "DB 업데이트가 필요해요"로 막힌다(다른 기능은 그대로 동작).
 10. `supabase-migration-book-memo-strict.sql` — `mcp_add_book_memo`를 같은 입력·출력으로 다시 정의한다: 책이 **한 권으로 정해질 때만** 저장한다. 제목이 정확히 같은 책(띄어쓰기·대소문자 무시)을 먼저 찾고, 없을 때만 제목 일부로 찾는다. 여러 권이 걸리면 읽는 중인 책을 고르지 않고 후보(최대 5권)를 오류로 돌려준다. id(uuid) 모양이면 그 id로만 찾는다. 9번 다음에 실행. 여러 번 실행해도 안전하다. 8번 파일을 다시 실행하면 예전 동작으로 돌아가므로 그때는 이 파일도 다시 실행한다.
 
-6·7번은 2026-12-14에 운영 DB에 적용 완료 (기존 메모 49개 모두 `source='book'`으로 백필 확인). 둘 다 여러 번 실행해도 안전하다.
+1~10번 모두 운영 DB에 적용돼 있다. 6·7번은 2026-12-14에 적용했고(기존 메모 49개 모두 `source='book'`으로 백필 확인) 둘 다 여러 번 실행해도 안전하다. 8번은 2026-12-21, 9·10번은 2026-12-22에 실행하고 확인했다.
 
 ### 게임 로직 (`src/lib/game/`)
 
