@@ -1,4 +1,4 @@
-// 이 파일이 하는 일: 업적 탭 — 28개 업적 카드, 달성/미달성, 진행도 바
+// 이 파일이 하는 일: 업적 탭 — 27개 업적 카드, 달성/미달성, 진행도 바
 "use client";
 
 import { ACHIEVEMENTS, isAchieved, type AchievementStats } from "@/lib/game/achievements";

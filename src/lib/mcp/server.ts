@@ -15,7 +15,7 @@ export class McpInputError extends Error {}
 export interface McpBackend {
   checkToken(): Promise<void>;
   addMemo(content: string): Promise<unknown>;
-  // 책 메모로 저장 (책 제목 또는 id, 쪽수 선택) — supabase-migration-book-memo-tags.sql의 mcp_add_book_memo
+  // 책 메모로 저장 (책 제목 또는 id, 쪽수 선택) — mcp_add_book_memo (현재 정의는 supabase-migration-book-memo-strict.sql)
   addBookMemo(book: string, content: string, page: number | null): Promise<unknown>;
   searchMemos(query: string, limit: number): Promise<unknown>;
   listBooks(): Promise<unknown>;
@@ -54,7 +54,9 @@ const TOOLS = [
       "Save a memo to the user's Book Quest app. Use this when the user asks to note, jot down, or save a thought to Book Quest. " +
       "If the user names one of their books (e.g. '데미안 98쪽에 이 메모 기록해줘'), pass `book` (and `page` if given): " +
       "the memo is saved on that book as a book memo. Without `book` it is saved as an external memo. " +
-      "If the book is ambiguous or not found, nothing is saved and the error lists candidates — ask the user or call list_books. " +
+      "The memo is saved only when `book` identifies exactly one book: an exact title match wins, otherwise part of the title must match a single book. " +
+      "If several books match, the error lists up to five candidates — ask the user which one. If none matches, call list_books or save without `book`. " +
+      "Nothing is saved in either case; do not guess. " +
       "Returns the new memo id, which can be passed to link_memos.",
     inputSchema: {
       type: "object",
@@ -86,9 +88,11 @@ const TOOLS = [
     name: "search_memos",
     title: "Book Quest 메모 검색",
     description:
-      "Search the user's Book Quest memos (both book memos and external memos) by text in the memo or the book title. " +
-      "Leave query empty to get the most recent memos. Each result has id, content, source ('book' or 'external'), " +
-      "book_title, page, created_at and link_count.",
+      "Search the user's Book Quest memos (both book memos and external memos) by text in the memo or the book title, ignoring case. " +
+      "Leave query empty to get the most recent memos. Results are newest first. " +
+      "Each result has id, content, source ('book' or 'external'), source_app (the app that wrote it, such as 'manual' or 'claude'; may be null), " +
+      "book_title (null for external memos), page (may be null), created_at and link_count (how many other memos it is linked to). " +
+      "Diary entries (the app's daily journal) are never returned or counted.",
     inputSchema: {
       type: "object",
       properties: {
@@ -102,7 +106,11 @@ const TOOLS = [
   {
     name: "list_books",
     title: "Book Quest 책 목록",
-    description: "List the books in the user's Book Quest library with title, author, status and reading progress.",
+    description:
+      "List every book in the user's Book Quest library, newest first. " +
+      "Each book has id, title, author, status ('reading', 'complete' or 'wishlist'), read_pages and total_pages. " +
+      "Use it to check a title or to get a book id before calling add_memo with `book`. " +
+      "It returns no memos; use search_memos for those.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },

@@ -1,4 +1,4 @@
-// 이 파일이 하는 일: 업적 28개 정의 + 진행도 계산 함수 (PRD 4-7 기반)
+// 이 파일이 하는 일: 업적 27개 정의 + 진행도 계산 함수 (PRD 4-7 기반)
 
 export interface AchievementDef {
   id: string;

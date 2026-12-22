@@ -1,7 +1,7 @@
 // 이 파일이 하는 일: 날짜 시드 기반 퀘스트 자동 생성 (PRD 4-6 기반)
 
 import type { Book, ReadingLog, ReadingNote } from "@/types/database";
-import { localDateOfInstant, parseLocalDate, toLocalDateStr } from "@/lib/date";
+import { localDateOfInstant, toLocalDateStr, weekStartOf } from "@/lib/date";
 
 export interface Quest {
   id: string;
@@ -41,11 +41,13 @@ function seededRandom(seed: number) {
 // 날짜 시드 계산
 function getSeeds(today: string) {
   const [y, m, d] = today.split("-").map(Number);
-  const weekNum = Math.floor(d / 7);
+  // 주간 시드는 그 주 월요일 날짜로 만든다 → 주간 퀘스트는 월요일에만 바뀐다 (주간 진행도를 세는 기간과 같다).
+  // 예전에는 "일 ÷ 7"을 써서 7·14·21·28일과 매달 1일에 바뀌었고, 진행도는 월요일부터 세서 주 중간에 퀘스트만 바뀌곤 했다.
+  const [wy, wm, wd] = weekStartOf(today).split("-").map(Number);
 
   return {
     daily:   y * 10000 + m * 100 + d,
-    weekly:  y * 10000 + m * 100 + weekNum * 1000,
+    weekly:  (wy * 10000 + wm * 100 + wd) * 10 + 7, // ×10+7: 일일 시드(8자리 날짜 숫자)보다 한 자리 길게 해서 겹치지 않게
     monthly: y * 100 + m,
   };
 }
@@ -192,15 +194,10 @@ function buildQuestContext(
   notes: ReadingNote[],
   todayStr: string,
 ): QuestContext {
-  const now = parseLocalDate(todayStr);
   const monthPrefix = todayStr.slice(0, 7); // "YYYY-MM"
 
-  // 이번 주 시작일 (월요일)
-  const dayOfWeek = now.getDay(); // 0=일 ~ 6=토
-  const mondayOffset = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-  const monday = new Date(now);
-  monday.setDate(now.getDate() - mondayOffset);
-  const weekStartStr = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, "0")}-${String(monday.getDate()).padStart(2, "0")}`;
+  // 이번 주 시작일 (월요일) — 주간 퀘스트를 고르는 기준(getSeeds)과 같다
+  const weekStartStr = weekStartOf(todayStr);
 
   let todayPages = 0;
   let todayLogCount = 0;

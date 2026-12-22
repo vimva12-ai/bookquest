@@ -16,6 +16,8 @@ ALTER TABLE reading_notes ADD COLUMN IF NOT EXISTS tags text[];
 --   3) 제목에 p_book이 들어 있는 책 — 하나면 그 책, 여러 권이면 그중 "읽는 중"이 한 권일 때만 그 책
 --   못 찾거나 여러 권이면 저장하지 않고 후보 제목을 담아 오류(22023)로 알려 준다
 --      → 모델이 list_books로 정확한 제목/id를 확인해 다시 부르게 한다
+-- 주의: 이 함수는 supabase-migration-book-memo-strict.sql이 다시 정의한다 (여러 권이면 "읽는 중"인 책을 고르지 않는다).
+--       이 파일을 다시 실행하면 예전 동작으로 돌아가니, 그 뒤에 strict 파일도 다시 실행할 것.
 CREATE OR REPLACE FUNCTION mcp_add_book_memo(
   p_token text,
   p_book text,

@@ -14,6 +14,14 @@ export function parseLocalDate(dateStr: string): Date {
   return new Date(y, m - 1, d);
 }
 
+// 그 날짜가 속한 주의 월요일 (YYYY-MM-DD). 이 앱의 한 주는 월요일~일요일이다
+export function weekStartOf(dateStr: string): string {
+  const d = parseLocalDate(dateStr);
+  const dayOfWeek = d.getDay(); // 0=일 ~ 6=토
+  d.setDate(d.getDate() - (dayOfWeek === 0 ? 6 : dayOfWeek - 1));
+  return toLocalDateStr(d);
+}
+
 // 두 날짜 문자열 사이의 날 수 (b - a). 글자만으로 계산해서 서버와 브라우저의 시간대가 달라도 결과가 같다
 export function daysBetween(a: string, b: string): number {
   const [ay, am, ad] = a.split("-").map(Number);

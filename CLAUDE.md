@@ -100,6 +100,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 7. `supabase-migration-claude-connector.sql` — connector_tokens 테이블 + `connector_user_id`(내부 전용, anon/authenticated 실행 권한 회수) + `mcp_*` SECURITY DEFINER 함수 5개(anon 실행 가능, 토큰 필수). 6번 다음에 실행.
 8. `supabase-migration-book-memo-tags.sql` — `reading_notes.tags text[]` 칸 + `mcp_add_book_memo`(커넥터에서 "이 책 몇 쪽에 메모" → 그 책의 책 메모로 저장). 7번 다음에 실행. 앱 코드는 tags 칸이 없어도 동작한다(`note.tags`가 undefined면 태그 저장·자동 태그를 건너뜀).
 9. `supabase-migration-journal.sql` — 하루 기록·주간 회고. `reading_notes.record_date/mood` 칸, `source` CHECK에 `'journal'` 추가, 공개 읽기 정책("Public notes are readable")이 **이미 있는 DB에서만** 그 정책에서 일기 제외(운영 DB에는 이 정책이 없고 메모는 본인만 읽는다 — 새로 만들면 공개 표시 메모가 남에게 열리므로 만들지 않는다), 커넥터 함수 `mcp_search_memos`/`mcp_link_memos`에서 일기 제외(Claude·피클이 일기를 읽거나 잇지 못함), `weekly_reviews` 테이블, `users.journal_ai`(일기를 AI에 보낼지), `weekly_review_attempts` + `reserve_weekly_review()`(AI 회고 하루 6번 제한). 8번 다음에 실행. **코드 배포 전에 먼저 실행** — 안 하면 일기 저장이 "DB 업데이트가 필요해요"로 막힌다(다른 기능은 그대로 동작).
+10. `supabase-migration-book-memo-strict.sql` — `mcp_add_book_memo`를 같은 입력·출력으로 다시 정의한다: 책이 **한 권으로 정해질 때만** 저장한다. 제목이 정확히 같은 책(띄어쓰기·대소문자 무시)을 먼저 찾고, 없을 때만 제목 일부로 찾는다. 여러 권이 걸리면 읽는 중인 책을 고르지 않고 후보(최대 5권)를 오류로 돌려준다. id(uuid) 모양이면 그 id로만 찾는다. 9번 다음에 실행. 여러 번 실행해도 안전하다. 8번 파일을 다시 실행하면 예전 동작으로 돌아가므로 그때는 이 파일도 다시 실행한다.
 
 6·7번은 2026-12-14에 운영 DB에 적용 완료 (기존 메모 49개 모두 `source='book'`으로 백필 확인). 둘 다 여러 번 실행해도 안전하다.
 
@@ -110,8 +111,8 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 | `exp.ts` | 레벨 커브 공식(`30 * level^1.4`), EXP→레벨 변환. 보상 상수: `EXP_PER_PAGE=1`, `EXP_BONUS_COMPLETE=50`, `GOLD_PER_PAGE=1`, `GOLD_BONUS_COMPLETE=30`, `GOLD_BONUS_FAST_COMPLETE=50` |
 | `stats.ts` | 장르↔스탯 매핑(`GENRE_INFO`), 장비 7등급 상수(`EQUIPMENT_TIERS`), 부위 6종(`EQUIPMENT_SLOTS`). `PAGES_PER_STAT=50` (50p당 스탯 +1) |
 | `titles.ts` | 칭호 정의. `buildTitleContext()` → `getNewlyUnlockedTitles()`로 신규 해금 확인 |
-| `achievements.ts` | 28개 업적 정의. `AchievementStats` 인터페이스로 진행도 계산. **`memoCount`는 현재 항상 0** — `MemoModal`(메모 CRUD)은 완전히 구현됐으나 AppShell의 `achievementStats` 계산에서 `reading_notes`를 집계하지 않아 메모 관련 업적(예: `memo_10`)은 달성 불가 상태. |
-| `quests.ts` | 날짜 시드 기반 의사난수로 일/주/월 퀘스트 3개씩 생성. 같은 날짜면 항상 같은 퀘스트. 셔플은 시드 기반 Fisher–Yates — **`sort(() => r() - 0.5)` 금지**(정렬 결과가 JS 엔진마다 달라 서버(Node/workerd)와 브라우저(Chrome/Safari)의 퀘스트가 어긋나고 하이드레이션 오류가 난다). **DB 저장 없음 — 클라이언트에서 실시간 계산**. 실제 읽기 통계가 없을 때 `DEFAULT_USER_READING_STATS` 상수를 폴백으로 사용. 메모 퀘스트는 **책 메모만** 집계한다 (`AppShell.refreshNotes`가 `source = 'book'`으로 필터, 외부 메모는 퀘스트·EXP 미반영). |
+| `achievements.ts` | 27개 업적 정의. `AchievementStats` 인터페이스로 진행도 계산. **`memoCount`는 현재 항상 0** — `MemoModal`(메모 CRUD)은 완전히 구현됐으나 AppShell의 `achievementStats` 계산에서 `reading_notes`를 집계하지 않아 메모 관련 업적(예: `memo_10`)은 달성 불가 상태. |
+| `quests.ts` | 날짜 시드 기반 의사난수로 일/주/월 퀘스트 3개씩 생성. 같은 날짜면 항상 같은 퀘스트. 주간 퀘스트를 고르는 시드는 그 주 월요일 날짜(`src/lib/date.ts`의 `weekStartOf`)라서 어떤 퀘스트가 뽑히는지는 **월요일에만** 바뀐다 — 주간 진행도를 세는 기간(월~일)과 같은 기준이다. 단, "특정 책 N쪽 더 읽기"류는 읽는 중인 책 목록과 남은 쪽수로 매번 다시 계산하므로 대상 책·목표 쪽수가 주중에도 달라질 수 있고, "7일 연속 독서"는 이번 주가 아니라 전체 스트릭으로 센다. 셔플은 시드 기반 Fisher–Yates — **`sort(() => r() - 0.5)` 금지**(정렬 결과가 JS 엔진마다 달라 서버(Node/workerd)와 브라우저(Chrome/Safari)의 퀘스트가 어긋나고 하이드레이션 오류가 난다). **DB 저장 없음 — 클라이언트에서 실시간 계산**. 실제 읽기 통계가 없을 때 `DEFAULT_USER_READING_STATS` 상수를 폴백으로 사용. 메모 퀘스트는 **책 메모만** 집계한다 (`AppShell.refreshNotes`가 `source = 'book'`으로 필터, 외부 메모는 퀘스트·EXP 미반영). |
 
 ### 스탯 계산 방식
 
@@ -138,7 +139,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 탭별 컴포넌트 (`src/components/tabs/`):
 
-- **`LibraryTab.tsx`** — 책 추가/수정/삭제/페이지 기록/목표일 설정. 맨 위에 "📚 내 서재 N권 [＋ 책 추가]" 줄, 그 아래 필터 줄. `AddBookForm`(카카오 검색 + 직접 입력)은 **필터 줄 바로 아래**에 인라인으로 열린다 — "＋ 책 추가" 버튼이 유일한 입구이고, 닫혀 있을 때는 아무것도 그리지 않는다 (예전처럼 목록 맨 아래에 두면 긴 목록을 지나 내려가야 했다).
+- **`LibraryTab.tsx`** — 책 추가/수정/삭제/페이지 기록/목표일 설정. 맨 위에 "📚 내 서재 N권 [＋ 책 추가]" 줄, 그 아래 필터 줄. `AddBookForm`(카카오 검색 + 직접 입력)은 **필터 줄 바로 아래**에 인라인으로 열린다 — "＋ 책 추가" 버튼이 유일한 입구이고, 닫혀 있을 때는 아무것도 그리지 않는다 (목록 맨 아래에 두면 긴 목록을 지나 내려가야 한다).
   - **책 카드**: 윗줄(표지·제목·저자·장르·기록 버튼) → 카드 폭 전체 진행 바 → 오늘 목표 문구 → **메모 영역**("📝 메모 N개 + 최근 메모 한 줄", 없으면 "＋ 첫 메모 남기기", 누르면 MemoModal) → 아랫줄(목표일 · 수정 · 삭제). 메모 개수·최근 메모는 AppShell `notes`(책 메모)를 `bookNotes` prop으로 받아 계산한다 — MemoModal에서 저장/삭제하면 `onMemoChange`(=`refreshNotes`)로 갱신된다.
   - **모달 목록**: `RecordPageModal`(기록), `EditBookModal`(수정), `DeleteConfirmModal`(삭제 확인), `TargetDateModal`(목표일), `MemoModal`(메모)
   - **EditBookModal**: 제목/저자/출판사/전체 페이지/장르/독서 상태 수정 가능. 완독 상태 변경 시 `completed_at` 자동 처리. `total_pages`는 `read_pages` 미만으로 내릴 수 없음.
@@ -151,7 +152,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 - **`NotesTab.tsx`** — 노트 탭. "책 메모 / 외부 메모 / 🕸️ 연결 지도" 세 섹션. 책 메모는 보기+연결만(작성은 MemoModal), 외부 메모는 여기서 직접 추가(`source_app: 'manual'`)/수정(태그 포함)/삭제. StatsTab처럼 마운트 시 직접 fetch한다.
 - **`RecordTab.tsx`** — 기록 탭(📔). 세그먼트 `[하루 기록] [타임라인] [회고]`. 일기는 `reading_notes`의 `source='journal'` 행이라 `useNoteGraph`로 메모와 같이 불러오고(태그·[[링크]]·연결 지도 공용), 독서 기록·책·칭호는 AppShell이 가진 `logs`/`books`/`character.titles`를 props로 받는다(따로 조회 안 함). 컴포넌트는 `src/components/record/`, 계산은 `src/lib/journal.ts`(날짜·기분·메모 종류 헬퍼)와 `src/lib/record/`(`timeline.ts`, `weekly.ts`, `review-ai.ts`).
   - **하루 기록** (`JournalEditor`): 날짜 ‹ ›·날짜 선택(미래 불가), 기분 5단계(`MOODS`, 선택), 본문(`WikiTextarea`), 저장/삭제. 하루에 하나. 쓰는 중인 내용은 계정·날짜별로 `localStorage`(`bq-journal-draft:{계정 id}:{날짜}` — 같은 브라우저의 다른 계정에 보이지 않게)에 임시 저장돼 날짜·탭을 옮기거나 앱을 다시 열어도 남는다(저장·삭제 시 지움). 저장 요청이 끝나기 전에 더 쓴 글자는 `latest` ref로 비교해 초안으로 남기고, UPDATE가 0행이면(다른 기기에서 삭제됨) 초안을 남긴 채 새 기록으로 다시 연다. RecordTab이 `key={날짜|일기 id}`로 그려서 날짜가 바뀌면 편집 상태를 새로 시작한다. 본문을 고쳐 저장하면 `tags`를 NULL로 비우고 `autoTag([id], true)`로 다시 붙인다. **일기는 EXP·골드를 주지 않는다** — `handleStatChange`가 `last_read_date`를 오늘로 바꿔 독서 스트릭 의미가 깨지기 때문(보상을 넣으려면 별도 콜백으로).
-  - **과거의 나 만나기** (`PastMe`, `pastMoments`): 고른 날짜의 n년 전(최대 5년)·한 달 전·일주일 전 같은 날의 일기·독서·메모·완독. 하나도 없으면 14일 넘은 일기·메모 하나를 날짜 시드로(`randomPastNote`, 같은 날엔 같은 기록). 그날 일기에 태그가 있으면 "이어지는 예전 기록"(같은 태그, `tagRelated`).
+  - **과거의 나 만나기** (`PastMe`, `pastMoments`): 고른 날짜의 n년 전(최대 5년)·한 달 전·일주일 전 같은 날의 일기·독서·메모·완독. 하나도 없으면 14일 이상 지난 일기·메모 하나를 날짜 시드로(`randomPastNote`, 같은 날엔 같은 기록). 그날 일기에 태그가 있으면 "이어지는 예전 기록"(같은 태그, `tagRelated`).
   - **타임라인** (`TimelineView`, `buildTimeline`): 날짜별 일기(`record_date`)·독서 기록(`reading_logs.date`, 책별 합계)·메모(`created_at`의 로컬 날짜)·완독(`completed_at`)·칭호(`unlocked_at`). 기록 있는 날만 14일씩 "더 보기", 필터 칩(전체/일기/독서/메모), 하루 메모는 3개까지 보이고 나머지는 펼친다. 위에 기분 달력(월 이동·접기) — 칸을 누르면 그날 하루 기록으로 이동. 완독을 해제하면 `completed_at`이 사라져 타임라인에서도 빠진다(이력 따로 없음).
   - **회고** (`WeeklyReviewView`): 주(월~일) 이동. 숫자 요약(쪽수·읽은 날·완독·일기 쓴 날·메모·기분 흐름·자주 나온 태그)은 화면에서 `buildWeekFacts`로 바로 계산(AI 없음). AI 회고는 **버튼을 눌렀을 때만** `/api/review/weekly`로 만들고 `weekly_reviews`에 저장해 다시 볼 때는 DB에서 읽기만 한다.
   - **일기 개인정보 규칙**: ① DB CHECK로 `is_public=false` 고정 (+ 공개 읽기 정책이 있는 DB라면 거기서도 제외) ② 커넥터 함수가 일기를 검색·연결하지 못함(연결 개수에도 안 셈) ③ 일기를 가리키는 `[[링크]]` 라벨은 본문이 아니라 날짜만(`makeWikiToken` — 본문 앞부분이 공개 메모·커넥터가 읽는 메모에 복사되지 않게) ④ "일기 본문도 AI에 보내기" 설정은 **계정 설정 `users.journal_ai`**(기본 켜짐, `src/lib/journal-settings.ts`의 `fetchJournalAi`/`saveJournalAi`, 화면에서는 `useNoteGraph`가 메모와 함께 읽어 `journalAi`/`setJournalAi`로 내려 준다)다. 끄면 일기는 자동 태그에서 빠지고 회고에는 일기 본문·일기에서 나온 태그 없이 기분·숫자만 보낸다. **두 API(`/api/notes/tags`, `/api/review/weekly`)가 이 값을 서버에서 직접 다시 확인**하므로 화면이 보낸 값만 믿지 않는다(다른 기기에서 껐을 수 있다). 읽지 못하면 꺼짐으로 본다. ⑤ 일기의 태그는 다른 메모의 태그 후보(AI에 보내는 "이미 쓰는 태그")에 넣지 않는다. **새로 메모를 읽는 커넥터 함수·API를 만들 때는 `source <> 'journal'`을 빼먹지 말 것.**
@@ -162,11 +163,10 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 - **연결 지도** (`src/components/notes/NoteGraphView.tsx`) — "숲속 밤하늘의 별자리". 라이트·다크 모두 지도 안은 밤하늘(방사형 그라데이션 + 고정 시드 먼지별, 일부만 CSS로 반짝임). 책=금백색 기준별, 책 메모=민트 별, 외부 메모=살구색 별(연결이 많을수록 큼). 직접 연결=가는 빛의 실선, 같은 태그=금빛 점선, 같은 책 묶음=희미한 파선. 연결이 0개여도 구조가 보이도록 책 묶음을 넣었다.
   - **Canvas 2D**로 그린다 (`src/lib/note-graph-scene.ts`의 `ConstellationScene`). SVG blur 필터는 iOS에서 느려서 안 쓰고, 빛 번짐은 색별 작은 캔버스를 `drawImage`로 재사용한다. `requestAnimationFrame`은 움직일 게 있을 때만 돌고 가만히 있으면 멈춘다. HiDPI는 2배까지. 글자·선 두께는 화면 px 고정.
   - 배치·물리는 `src/lib/note-graph-layout.ts`의 `buildNoteGraph` (d3-force, 멈춘 시뮬레이션을 돌려준다). 처음 열거나 필터를 바꾸면 300틱으로 자리를 다 잡은 뒤 가운데부터 별이 켜지고 선이 그어진다. 보는 중에 데이터가 바뀌면(자동 태그 도착 등) 이전 위치를 이어받아 물리로 부드럽게 자리 잡는다(새 점은 자기 책·이웃 옆에서 시작).
-  - 조작: 빈 곳 끌기=이동, 별 위(12px 안)에서 끌기=별 당기기(이웃이 따라옴, 놓으면 제자리로), 두 손가락/휠=확대, 탭(22px 안 가장 가까운 별)=선택 → 별과 이웃만 밝게·이어진 선을 따라 빛이 한 번 지나감·주변 별자리가 보이게 카메라 이동. 빈 하늘 탭=전체로. 마우스를 올리면 이웃이 밝아진다. 이름표는 우선순위(선택>초점>메모 많은 책>메모)대로 겹치지 않게만 그리고, 메모 이름표는 2.2배 이상 확대하거나 초점 안일 때만.
+  - 조작: 빈 곳 끌기=이동, 별 위(12px 안)에서 끌기=별 당기기(이웃이 따라옴, 놓으면 제자리로), 두 손가락/휠=확대, 탭(22px 안 가장 가까운 별)=선택 → 별과 이웃만 밝게·이어진 선을 따라 빛이 한 번 지나감·주변 별자리가 보이게 카메라 이동. 빈 하늘 탭=전체로. 마우스를 올리면 이웃이 밝아진다. 이름표는 우선순위(선택>마우스 올린 별>초점>메모 많은 책>메모)대로 겹치지 않게만 그리고, 메모 이름표는 2.2배 이상 확대하거나 초점 안일 때만.
   - 아래 카드의 #태그를 누르면 그 태그의 별만 밝게("태그 별자리", 왼쪽 위 칩 ✕로 끔). "연결된 메모만 (N)"의 N은 이어진 **메모 수**. `prefers-reduced-motion`이면 연출·물리 없이 바로 보인다.
-  - 배치는 `d3-force`를 **그리기 전에 300틱 돌린 정적 배치**다(애니메이션 없음, 같은 데이터면 같은 모양). 점 끌어 옮기기는 없다.
-  - 글자는 확대 배율·화면 폭과 상관없이 화면 px로 고정(`unitsPerPx`를 ResizeObserver로 측정)하고, 배경색 테두리(`paint-order: stroke`)로 점 위에서도 읽히게 한다. 화면 맞춤 경계에 책 이름 폭(`LABEL_UNITS_PER_CHAR`)을 넣어 가장자리 이름이 잘리지 않게 한다.
-  - 휠 리스너는 passive가 아니어야 해서 `addEventListener`로 직접 등록한다. 빈 상태에서는 svg가 사라지므로 `hasNodes`에 의존해 다시 등록한다.
+  - 글자는 배경색 테두리(`strokeText`)로 별 위에서도 읽히게 하고, 화면 맞춤(`computeFit`)에 여백을 둬 가장자리 별빛과 책 이름이 잘리지 않게 한다.
+  - 휠 리스너는 passive가 아니어야 해서(`preventDefault` 필요) 캔버스에 `addEventListener`로 직접 등록한다.
 - **메모 링크 공용 코드** — `src/lib/notes.ts`(조회·링크 추가/해제·`linkWikiTargets`·`notesMentioning`·출처 라벨·`friendlyNoteDate`), `src/lib/wikilinks.ts`([[링크]] 파싱), `src/lib/tags.ts`(태그), `src/components/notes/`(`useNoteGraph` 훅 — `notes`/`links`/`linkMap`/`noteById`/`refIndex`/`tagIndex`/`taggingIds`/`autoTag`, `LinkPickerModal`, `LinkedNotes`, `TagChips`, `WikiTextarea`, `NoteText`, `NoteDetailModal`). NotesTab과 MemoModal이 함께 쓴다. `fetchNoteGraph`는 메모·링크를 1,000행씩 끝까지 나눠 읽는다(Supabase는 한 번에 1,000행까지만 돌려준다 — 한 번에 읽으면 기록이 쌓였을 때 오래된 메모·일기가 조용히 빠진다).
 - **태그·태그 연결** (`src/lib/tags.ts`, 순수 함수)
   - 메모의 태그 = `tags` 칸(AI 자동/직접 수정) ∪ 본문 속 `#해시태그`(직접 쓴 것, mcp-worker 커넥터가 마지막 줄에 붙인 `#태그`). `noteTags()`로 합쳐 읽는다. 너무 일반적인 태그(독서·메모·생각…)는 `STOP_TAGS`로 버린다.
@@ -184,7 +184,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 - **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음. 퀘스트를 카드 대신 한 패널 안의 목록 줄로 보여 주고(첫 화면에 책이 더 보이게), 헤더에 "오늘의 퀘스트 0/3"을 늘 표시한다(접어도 보임).
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.
 - **`ShopTab.tsx`** — 장비 구매. 슬롯 탭 전환 시 `previewTier` state가 리셋되며, 등급 행 클릭 시 미리보기 캐릭터에 즉시 반영. 구매 버튼만 `e.stopPropagation()`으로 미리보기 클릭과 분리.
-- **`AchievementsTab.tsx`** — 28개 업적 카드. `AchievementStats`를 prop으로 받으며 DB 조회 없음.
+- **`AchievementsTab.tsx`** — 27개 업적 카드. `AchievementStats`를 prop으로 받으며 DB 조회 없음.
 - **`StatsTab.tsx`** — 위에서부터 요약 지표 4칸(연속 독서/완독/총 페이지/평균 완독) → 독서량 → 나의 독서 습관 → 장르 분포 → 추천 도서 → 스트릭 캘린더 → 월별 완독 목록.
   - **기간 이동·비교** (`src/lib/reading/periods.ts`의 `getPeriodView(period, offset)`): `offset` 0이 오늘이 포함된 기간이고, ‹ › 버튼으로 이전/다음 날·주·달·해로 옮긴다. 첫 기록보다 앞으로는 못 가고 미래로도 못 간다. 탭을 바꾸면 `offset`은 0으로 돌아간다. 헤드라인은 일간이면 그날 vs 전날, 나머지는 기간 합계 vs 이전 기간이다. **진행 중인 기간은 이전 기간의 "같은 기간"과 비교**하고(예: 이번 주 월~오늘 vs 지난 주 월~같은 요일) 이전 기간 전체 합계는 참고로 따로 보여 준다. 헤드라인 아래 세부 지표 4칸: 일간은 읽은 책/완독/7일 평균/7일 중 읽은 날, 나머지는 읽은 날/하루 평균(지난 일수 기준)/읽은 책/완독. 날짜 범위는 로컬 `YYYY-MM-DD` 문자열이라 문자열 비교(`inRange`)로 판단한다.
   - **독서량 차트**: 일간(기준일까지 7일)/주간(월~일)/월간(주차, 29일 이후는 5주차)/연간(12개월). 막대는 한 가지 색(`--chart-bar`)이고 책별 색 구분은 없다. 막대를 누르면 그 막대만 진하게 표시되고, 아래 "책별 독서량" 목록이 그 기간 것으로 바뀐다. 다시 누르거나 "전체 보기"를 누르면 기간 전체로 돌아간다. 목록은 항상 **읽은 페이지가 많은 순**으로 정렬하고 5권까지만 보여 준 뒤 "더 보기"로 펼친다.
@@ -199,7 +199,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 - **아이콘**: `scripts/build-app-icons.py`가 32×32 픽셀 아트(책에 꽂힌 검, `SELECTED = "A"`)를 정수 배율로만 키워 만든다. 결과: `src/app/favicon.ico`, `src/app/apple-icon.png`, `public/icons/{icon,maskable}-{192,512}.png`, `android/app/src/main/res`의 런처 전경·단색(테마 아이콘)·스플래시·위젯 아이콘. 매니페스트는 `src/app/manifest.ts`.
 - **안드로이드 앱** (`android/`, 패키지 `com.bookquest.app`): 개인용으로 APK를 직접 설치(사이드로드)한다. Play 스토어 배포 없음.
   - 본체는 **TWA**(androidbrowserhelper `LauncherActivity`) — 운영 웹을 Chrome으로 띄운다. WebView가 아니라서 Google 로그인이 되고 Chrome 로그인 상태를 같이 쓴다. 화면은 웹이라 웹만 바뀌면 APK를 다시 만들 필요 없다. 위젯·설정 등 앱 코드가 바뀌면 `versionCode`를 올려 다시 빌드·설치.
-  - **매니페스트에 `ManageDataLauncherActivity` 등록 필수** — `LauncherActivity`가 시작할 때 이 화면으로 가는 "사이트 설정" 바로가기를 켜는데, 등록이 없으면 실행 즉시 `IllegalArgumentException`으로 꺼진다 (1.0에서 겪음, 1.0.1에서 수정).
+  - **매니페스트에 `ManageDataLauncherActivity` 등록 필수** — `LauncherActivity`가 시작할 때 이 화면으로 가는 "사이트 설정" 바로가기를 켜는데, 등록이 없으면 실행 즉시 `IllegalArgumentException`으로 꺼진다.
   - 앱 실행 확인: 에뮬레이터(Google Play 이미지, Chrome 포함)에 `adb install` 후 `adb logcat`으로 `FATAL`·`TwaLauncher`를 본다. 새 에뮬레이터의 Chrome 첫 실행 화면은 `/data/local/tmp/chrome-command-line`에 `_ --disable-fre` + `am set-debug-app --persistent com.android.chrome`로 건너뛴다.
   - 주소창 숨김은 `/.well-known/assetlinks.json`(`src/app/.well-known/assetlinks.json/route.ts`)이 앱 서명 지문과 맞아야 된다. 패키지·지문은 `src/lib/android-app.ts`. 안 맞으면 앱이 위에 주소창이 붙은 Custom Tab으로 열린다(동작은 함).
   - **서명 키는 저장소 밖** `~/.android/bookquest/`(`bookquest-release.jks` + `keystore.properties`). 잃어버리면 같은 앱으로 업데이트할 수 없고(지우고 새로 설치해야 함) assetlinks 지문도 바꿔야 하니 따로 백업한다.
@@ -273,7 +273,7 @@ Tailwind v4 클래스 기반. `globals.css`의 `@variant dark (&:where(.dark, .d
 
 - **`/api/mcp`** — Claude 커스텀 커넥터용 원격 MCP 서버 (Streamable HTTP, stateless, JSON-RPC 2.0, tools만). POST만 받고 GET/DELETE는 405. `Authorization: Bearer bq_…` 헤더 필수 — 없거나 틀리면 401 (`WWW-Authenticate: Bearer realm="bookquest"`, `resource_metadata` 없음 → Claude가 OAuth를 시작하지 않음). 본문 100KB 초과는 413.
   - 프로토콜 처리는 `src/lib/mcp/server.ts`의 `handleMcpBody` (DB 무관, `McpBackend` 인터페이스로 주입). route는 anon 키 `@supabase/supabase-js` 클라이언트로 `mcp_*` RPC만 호출한다 — service role 키 불필요. RPC 오류 SQLSTATE `28000` → 401, `22023` → 도구 결과 `isError`.
-  - 도구 4개: `add_memo`(외부 메모, `source_app='claude'`. `book`(제목 일부 또는 id)·`page`를 주면 `mcp_add_book_memo`로 그 책의 책 메모로 저장 — 못 찾거나 여러 권이면 저장 안 하고 후보를 오류로 알려 준다), `search_memos`(내용·책 제목 검색, 최대 50), `list_books`, `link_memos`.
+  - 도구 4개: `add_memo`(외부 메모, `source_app='claude'`. `book`(제목 일부 또는 id)·`page`를 주면 `mcp_add_book_memo`로 그 책의 책 메모로 저장 — 책이 한 권으로 정해질 때만 저장한다(정확히 같은 제목 우선, 없으면 제목 일부). 여러 권이면 읽는 중인 책을 고르지 않고 후보(최대 5권)를 오류로 알려 주고, 못 찾으면 `list_books`를 보라는 오류를 준다. 어느 쪽이든 저장하지 않는다), `search_memos`(내용·책 제목 검색, 최대 50), `list_books`, `link_memos`.
   - 사용자의 Claude에 실제로 붙어 있는 "Book Quest 메모" 커넥터는 별도 Worker `mcp-worker/`(bookquest-mcp, Google 로그인)다. 거기에도 같은 `book`/`page`를 넣어야 Claude에서 책 메모로 저장된다.
   - 공식 MCP SDK는 쓰지 않는다 — express/hono/ajv를 끌고 오고 ajv의 `new Function`은 Workers에서 막힌다.
   - Claude는 Anthropic 클라우드에서 접속하므로 공개 HTTPS 주소(배포 URL)가 있어야 연결된다. localhost로는 Claude 연결 불가 — 로컬 검증은 curl로 한다.
