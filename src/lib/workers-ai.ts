@@ -1,4 +1,4 @@
-// 이 파일이 하는 일: Cloudflare Workers AI 공용 헬퍼 (서버 Route Handler 전용 — 자동 태그·주간 회고)
+// 이 파일이 하는 일: Cloudflare Workers AI 공용 헬퍼 (서버 Route Handler 전용 — 자동 태그·주간 회고·메모 요약)
 // - AI: wrangler.jsonc의 "ai" 바인딩(env.AI). 무료 한도(계정 전체 하루 10,000 neurons, 한국 시간 오전 9시 초기화) 안에서 쓴다.
 //   무료 요금제라 한도를 넘기면 호출이 실패할 뿐 요금이 나가지 않는다.
 // - 로컬 `next dev`에는 바인딩이 없어서 getAi()가 null → 각 라우트가 503을 돌려준다.

@@ -19,7 +19,7 @@
   "placement": {
     "region": "aws:ap-northeast-2"
   },
-  // Workers AI — 메모 자동 태그(/api/notes/tags). 키 없이 무료 한도(하루 10,000 neurons) 안에서 쓴다.
+  // Workers AI — 메모 자동 태그(/api/notes/tags)·주간 회고·메모 요약(/api/notes/summary). 키 없이 무료 한도(하루 10,000 neurons) 안에서 쓴다.
   // 무료 요금제에서는 한도를 넘으면 호출이 실패할 뿐 요금이 나가지 않는다.
   "ai": {
     "binding": "AI"
