@@ -1,4 +1,5 @@
 // 이 파일이 하는 일: "🧵 연결해서 읽기" — 태그를 여러 개 골라 그 메모들을 시간순으로 한 줄로 이어 읽는다 (보기 전용)
+// - bookId를 주면 태그 대신 그 책 한 권의 메모를 모두 이어 읽는다 (연결 지도의 책 별에서 연다. 태그 고르기는 숨김)
 // - 책 메모·외부 메모·일기를 함께, 글 전체를 보여 준다. 메모를 누르면 메모 상세(NoteDetailModal)
 // - 태그가 2개 이상이면 "하나라도 있는 메모 / 모두 있는 메모"를 고를 수 있다
 // - 고르기·정렬은 src/lib/tag-thread.ts. DB에 저장하지 않고 화면에서 계산한다
@@ -10,7 +11,8 @@ import { NoteText } from "@/components/notes/NoteText";
 import { TagChips } from "@/components/notes/TagChips";
 import { dayLabel, moodInfo, noteIcon, noteKind, type NoteKind } from "@/lib/journal";
 import { noteOriginLabel } from "@/lib/notes";
-import { buildTagThread, threadGapLabel, type ThreadMode, type ThreadOrder } from "@/lib/tag-thread";
+import { positionLabel } from "@/lib/memo-position";
+import { buildBookThread, buildTagThread, threadGapLabel, type ThreadMode, type ThreadOrder } from "@/lib/tag-thread";
 import { noteTags, topTags } from "@/lib/tags";
 import type { ReadingNote } from "@/types/database";
 
@@ -19,6 +21,7 @@ interface Props {
   refIndex: Map<string, ReadingNote>;
   bookTitleById: Map<string, string>;
   initialTags: string[]; // 비어 있으면 태그 고르기부터 보여 준다
+  bookId?: string; // 있으면 이 책의 메모만 (initialTags는 쓰지 않는다)
   onOpen: (noteId: string) => void; // 메모 상세 열기
   covered: boolean; // 위에 다른 창(메모 상세·메모 잇기)이 떠 있음 → Esc로 이 창을 닫지 않는다
   onClose: () => void;
@@ -35,11 +38,11 @@ const ORIGIN_COLOR: Record<NoteKind, string> = {
   journal: "text-[#5566A8] dark:text-[#A9B8F0]",
 };
 
-export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, onOpen, covered, onClose }: Props) {
+export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bookId, onOpen, covered, onClose }: Props) {
   const [selected, setSelected] = useState<string[]>(initialTags);
   const [mode, setMode] = useState<ThreadMode>("any");
   const [order, setOrder] = useState<ThreadOrder>("old");
-  const [picking, setPicking] = useState(initialTags.length === 0);
+  const [picking, setPicking] = useState(!bookId && initialTags.length === 0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -62,7 +65,10 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, on
   }, [covered, onClose]);
 
   const allTags = useMemo(() => topTags(notes, Infinity), [notes]);
-  const days = useMemo(() => buildTagThread(notes, selected, mode, order), [notes, selected, mode, order]);
+  const days = useMemo(
+    () => (bookId ? buildBookThread(notes, bookId, order) : buildTagThread(notes, selected, mode, order)),
+    [notes, bookId, selected, mode, order]
+  );
   const count = days.reduce((sum, d) => sum + d.notes.length, 0);
 
   const isSelected = (tag: string) => selected.some((t) => t.toLowerCase() === tag.toLowerCase());
@@ -94,7 +100,7 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, on
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="태그로 연결해서 읽기"
+        aria-label={bookId ? "책 메모 연결해서 읽기" : "태그로 연결해서 읽기"}
         className="w-full sm:max-w-lg h-[92dvh] sm:h-[85dvh] bg-[#F5F2ED] dark:bg-[#1A1F1A] rounded-t-3xl sm:rounded-2xl shadow-xl flex flex-col overflow-hidden outline-none"
         onClick={(e) => e.stopPropagation()}
       >
@@ -111,8 +117,14 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, on
             </button>
           </div>
 
+          {bookId && (
+            <p className="text-sm font-semibold text-[#3D5A3E] dark:text-[#6BA368] line-clamp-2 break-words">
+              📖 {bookTitleById.get(bookId) ?? "삭제된 책"}
+            </p>
+          )}
+
           {/* 태그 목록을 펼친 동안에는 고른 태그를 한 줄로 줄여 메모 읽을 자리를 남긴다 */}
-          <div className="flex items-start gap-1.5">
+          <div className={bookId ? "hidden" : "flex items-start gap-1.5"}>
             {selected.length > 0 && (
               <div
                 className={`flex gap-1.5 min-w-0 scrollbar-hide ${
@@ -202,7 +214,9 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, on
 
         {/* 이어진 메모 */}
         <div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-          {selected.length === 0 ? (
+          {bookId && count === 0 ? (
+            <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-10">이 책에 남긴 메모가 없어요</p>
+          ) : !bookId && selected.length === 0 ? (
             <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-10 leading-relaxed">
               읽고 싶은 태그를 골라 주세요.
               <br />
@@ -244,7 +258,12 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, on
                           <article key={note.id} className="rounded-2xl p-4 bg-white dark:bg-[#242B24] shadow-sm">
                             <div className="flex items-center justify-between gap-2">
                               <span className={`text-[13px] font-semibold truncate ${ORIGIN_COLOR[kind]}`}>
-                                {noteIcon(note)} {kind === "journal" ? "일기" : noteOriginLabel(note, bookTitleById)}
+                                {noteIcon(note)}{" "}
+                                {kind === "journal"
+                                  ? "일기"
+                                  : bookId
+                                    ? (positionLabel(note) ?? "책 메모") // 책 제목은 위에 있으니 위치만
+                                    : noteOriginLabel(note, bookTitleById)}
                                 {mood && ` ${mood.emoji}`}
                               </span>
                               <button

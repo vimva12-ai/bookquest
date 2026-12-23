@@ -1,4 +1,4 @@
-// 이 파일이 하는 일: "🧵 연결해서 읽기" — 고른 태그들의 메모를 골라 시간순으로 잇는다 (DOM·DB 없음, 순수 함수)
+// 이 파일이 하는 일: "🧵 연결해서 읽기" — 고른 태그들의 메모나 책 한 권의 메모를 골라 시간순으로 잇는다 (DOM·DB 없음, 순수 함수)
 // - 날짜 기준은 noteDate: 일기는 그 일기의 날짜(record_date), 나머지는 쓴 날의 로컬 날짜
 // - 태그는 noteTags(태그 칸 + 본문 #해시태그)로 보고, 똑같은 태그만 맞는 것으로 친다(대소문자 무시)
 import { daysBetween } from "@/lib/date";
@@ -25,11 +25,20 @@ export function buildTagThread(
   const wanted = [...new Set(tags.map((t) => t.toLowerCase()))];
   if (wanted.length === 0) return [];
 
+  const picked = notes.filter((n) => {
+    const has = new Set(noteTags(n).map((t) => t.toLowerCase()));
+    return mode === "all" ? wanted.every((t) => has.has(t)) : wanted.some((t) => has.has(t));
+  });
+  return threadDays(picked, order);
+}
+
+/** 그 책의 메모를 모두 날짜별로 묶어 순서대로 돌려준다 */
+export function buildBookThread(notes: ReadingNote[], bookId: string, order: ThreadOrder): ThreadDay[] {
+  return threadDays(notes.filter((n) => n.source === "book" && n.book_id === bookId), order);
+}
+
+function threadDays(notes: ReadingNote[], order: ThreadOrder): ThreadDay[] {
   const picked = notes
-    .filter((n) => {
-      const has = new Set(noteTags(n).map((t) => t.toLowerCase()));
-      return mode === "all" ? wanted.every((t) => has.has(t)) : wanted.some((t) => has.has(t));
-    })
     .map((note) => ({ note, date: noteDate(note), at: new Date(note.created_at).getTime() }))
     .sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at || a.note.id.localeCompare(b.note.id));
   if (order === "new") picked.reverse();

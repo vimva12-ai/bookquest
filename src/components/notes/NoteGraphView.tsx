@@ -2,7 +2,7 @@
 // - 책은 금백색 기준별, 책 메모는 민트 별, 외부 메모는 살구색 별. 연결이 많을수록 별이 크다
 // - 직접 연결은 가느다란 빛의 실선, 같은 태그는 금빛 점선, 같은 책 묶음은 희미한 파선
 // - 한 손가락 끌기 = 이동(별 위에서 끌면 별을 당김), 두 손가락 = 확대/축소, 휠 = 확대/축소, 별 탭 = 선택
-// - 별이나 금빛 점선을 두 번 탭 = 같은 태그로 이어진 묶음을 "🧵 연결해서 읽기"로 연다 (태그가 여러 개면 지도 위에서 고른다)
+// - 별이나 금빛 점선을 두 번 탭 = 같은 태그로 이어진 묶음을 "🧵 연결해서 읽기"로 연다 (태그가 여러 개면 지도 위에서 고른다). 책 별이면 그 책 메모
 // - 선택한 메모 카드의 #태그를 누르면 그 태그의 별자리만 밝게 보인다 → 지도 아래 "🧵 연결해서 읽기"로 그 메모들을 한 줄로 읽는다
 // 배치·물리는 src/lib/note-graph-layout.ts, 그리기·움직임은 src/lib/note-graph-scene.ts (Canvas 2D)
 "use client";
@@ -28,6 +28,7 @@ interface Props {
   onLink: (noteId: string) => void;
   onOpen: (noteId: string) => void; // 메모 상세 열기
   onReadTag: (tag: string) => void; // 이 태그 메모를 연결해서 읽기 (TagThreadModal)
+  onReadBook: (bookId: string) => void; // 이 책 메모를 연결해서 읽기
 }
 
 const TAP_SLOP_PX = 6;
@@ -94,7 +95,7 @@ const DUST = (() => {
   }));
 })();
 
-export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, refIndex, onLink, onOpen, onReadTag }: Props) {
+export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, refIndex, onLink, onOpen, onReadTag, onReadBook }: Props) {
   const [onlyLinked, setOnlyLinked] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tagFocus, setTagFocus] = useState<string | null>(null);
@@ -412,13 +413,19 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
     return noteTags(na).filter((t) => inB.has(t.toLowerCase()));
   }
 
-  // 두 번 탭 → 같은 태그로 이어진 묶음을 한 줄로 읽는다. 읽을 묶음이 없으면(별자리가 꺼진 채 책·빈 하늘) false → 보통 탭으로 처리
+  // 두 번 탭 → 같은 태그로 이어진 묶음(책 별이면 그 책 메모)을 한 줄로 읽는다. 읽을 게 없으면(별자리가 꺼진 채 빈 하늘) false → 보통 탭으로 처리
   function handleDoubleTap(first: Tap): boolean {
     const idsOf = (tag: string) => tagIndex.get(tag.toLowerCase()) ?? [];
     const note = first.starId ? noteById.get(first.starId) : undefined;
-    // 태그 별자리가 켜져 있으면 어디를 두 번 눌러도(별 사이 빈 곳 포함) 그 별자리를 읽는다.
+    // 태그 별자리가 켜져 있으면 어디를 두 번 눌러도(별 사이 빈 곳·흐려진 책 별 포함) 그 별자리를 읽는다.
     // 별자리 밖의 메모를 눌렀을 때만 그 메모의 태그로 읽는다
     const focused = first.tagFocus && (!note || idsOf(first.tagFocus).includes(note.id)) ? first.tagFocus : null;
+    if (!focused && first.starId?.startsWith("book:")) {
+      setSelectedId(first.starId);
+      setTagPick(null);
+      onReadBook(first.starId.slice(5));
+      return true;
+    }
     const tags = focused
       ? [focused]
       : note
@@ -429,7 +436,11 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
     if (!note && tags.length === 0) return false;
     // 첫 탭이 끄거나 바꾼 선택·별자리를 되돌려 둔다
     setSelectedId(note?.id ?? first.selectedId);
-    if (focused) setTagFocus(focused);
+    if (focused) {
+      setTagFocus(focused);
+      getScene().focusGroup(idsOf(focused)); // 첫 탭에 다른 별 쪽으로 간 지도를 별자리로 되돌린다
+      kick();
+    }
     if (tags.length === 1) {
       setTagPick(null);
       onReadTag(tags[0]);
@@ -732,15 +743,21 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
           <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
             메모 {selectedBookCount}개 · 둘레의 민트 별을 누르면 메모 내용이 보여요
           </p>
+          <button
+            onClick={() => onReadBook(selectedBookId)}
+            className="mt-2.5 w-full min-h-10 px-4 rounded-xl text-[13px] font-medium bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white transition-colors"
+          >
+            🧵 이 책 메모 연결해서 읽기
+          </button>
         </div>
       ) : (
         hasNodes && (
           <div className="flex flex-col gap-1 text-center">
-            {tagPairs.length > 0 && (
-              <p className="text-[13px] text-gray-600 dark:text-gray-300 break-keep">
-                🧵 별이나 점선을 <b>두 번 누르면</b> 같은 태그끼리 읽어요
-              </p>
-            )}
+            <p className="text-[13px] text-gray-600 dark:text-gray-300 break-keep">
+              🧵 <b>두 번 누르면</b> 연결해서 읽어요
+              <br />
+              메모 별·점선은 같은 태그끼리, 책 별은 그 책 메모
+            </p>
             <p className="text-[11px] text-gray-400 dark:text-gray-500">
               별을 누르면 메모가 보여요 · 별을 끌어 당겨 보세요 · 두 손가락으로 확대
             </p>
