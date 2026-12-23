@@ -10,7 +10,7 @@ import { useMemo, useState } from "react";
 import { NoteText } from "@/components/notes/NoteText";
 import { TagChips } from "@/components/notes/TagChips";
 import { friendlyNoteDate, noteOriginLabel, notesMentioning } from "@/lib/notes";
-import { noteTags, tagRelated } from "@/lib/tags";
+import { bookTitleTag, noteTags, tagRelated } from "@/lib/tags";
 import { noteRef, plainNoteText, wikiRefs } from "@/lib/wikilinks";
 import type { ReadingNote } from "@/types/database";
 import { noteIcon } from "@/lib/journal";
@@ -114,7 +114,11 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
               <p className="text-[15px] leading-7 text-gray-800 dark:text-gray-100 whitespace-pre-wrap break-words">
                 <NoteText content={note.content} refIndex={refIndex} onOpen={go} />
               </p>
-              <TagChips tags={noteTags(note)} className="mt-2" />
+              <TagChips
+                bookTag={note.source === "book" && note.book_id ? bookTitleTag(bookTitleById.get(note.book_id)) : undefined}
+                tags={noteTags(note)}
+                className="mt-2"
+              />
               <div className="flex items-center justify-between mt-2">
                 <span className="text-xs text-gray-500 dark:text-gray-400">{friendlyNoteDate(note.created_at)}</span>
                 <button

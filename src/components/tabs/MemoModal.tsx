@@ -1,9 +1,10 @@
 // 이 파일이 하는 일: 책별 메모 목록 모달 — 메모 추가/수정/삭제/공유 + 다른 메모와 연결(링크) + 태그
 // 입력창에서 [[ 를 치면(또는 "🔗 메모 잇기") 다른 메모를 [[링크]]로 넣고, 저장할 때 연결도 만든다. 본문을 누르면 메모 상세
 // 저장하면 AI가 태그를 자동으로 붙이고(useNoteGraph.autoTag), 같은 태그를 가진 메모를 카드 아래에 이어 보여 준다
+// "📷 사진"으로 책 사진을 고르면 PhotoTextModal에서 고른 부분의 글자를 읽어 입력창에 넣는다 (저장은 평소처럼 직접 누른다)
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, type ChangeEvent } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useNoteGraph } from "@/components/notes/useNoteGraph";
 import { LinkPickerModal } from "@/components/notes/LinkPickerModal";
@@ -13,10 +14,12 @@ import { NoteText } from "@/components/notes/NoteText";
 import { WikiTextarea } from "@/components/notes/WikiTextarea";
 import { TagChips } from "@/components/notes/TagChips";
 import { PositionInput } from "@/components/notes/PositionInput";
+import { PhotoTextModal } from "@/components/notes/PhotoTextModal";
 import { friendlyNoteDate, linkWikiTargets } from "@/lib/notes";
 import { parsePosition, positionInputOf, positionLabel, usualUnit, type PositionUnit } from "@/lib/memo-position";
-import { cleanTags, noteTags, tagRelated } from "@/lib/tags";
+import { bookTitleTag, cleanTags, noteTags, tagRelated } from "@/lib/tags";
 import { plainNoteText } from "@/lib/wikilinks";
+import { appendPhotoText } from "@/lib/photo-text";
 import type { Book, ReadingNote } from "@/types/database";
 
 interface Props {
@@ -75,6 +78,56 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
   // 공유 피드백
   const [shareToast, setShareToast] = useState("");
 
+  // 📷 사진에서 글 가져오기 — 고른 사진은 이 모달이 열려 있는 동안 기억해서, 같은 사진에서 여러 군데를 차례로 가져올 수 있다
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const photoUrlRef = useRef<string | null>(null); // 지울 때 쓰는 최신 object URL
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [photoText, setPhotoText] = useState(""); // 사진에서 읽어 두고 아직 메모에 넣지 않은 글 ("다른 사진"을 골라도 남는다)
+  const [photoTruncated, setPhotoTruncated] = useState(false); // 그 글의 끝이 잘렸을 수 있는지 (글과 함께 남는다)
+  useEffect(
+    () => () => {
+      if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
+    },
+    []
+  );
+
+  function handlePhotoButton() {
+    if (saving) return; // 저장이 끝나면 입력창을 비우므로, 그사이 사진 글이 들어가지 않게
+    if (photoUrl) setPhotoOpen(true);
+    else fileInputRef.current?.click();
+  }
+
+  function handlePhotoChosen(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // 같은 사진을 다시 골라도 change가 나게
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setShareToast("사진 파일을 골라 주세요");
+      return;
+    }
+    if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
+    const url = URL.createObjectURL(file);
+    photoUrlRef.current = url;
+    setPhotoUrl(url);
+    setPhotoOpen(true);
+  }
+
+  function handlePhotoInsert(text: string) {
+    // 쓰던 글이 있으면 지우지 않고 다음 줄에 이어 붙인다
+    setContent((prev) => appendPhotoText(prev, text));
+    setPhotoText("");
+    setPhotoTruncated(false);
+    setPhotoOpen(false);
+  }
+
+  // ✕로 닫으면 읽어 둔 글은 버린다 (읽어 둔 글이 있을 때는 바깥 누르기·Esc로 닫히지 않는다)
+  function handlePhotoClose() {
+    setPhotoText("");
+    setPhotoTruncated(false);
+    setPhotoOpen(false);
+  }
+
   const fetchMemos = useCallback(async () => {
     const { data } = await supabase
       .from("reading_notes")
@@ -106,6 +159,9 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     }
     setSaving(true);
 
+    const sent = content; // 저장을 시작할 때 입력창에 있던 글
+    const sentPosition = positionText;
+    const sentPublic = isPublic;
     const text = content.trim();
     const { data, error } = await supabase
       .from("reading_notes")
@@ -127,9 +183,11 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     const failed = await linkWikiTargets(supabase, userId, data.id, text, graph.refIndex, graph.linkMap);
     if (failed) setShareToast("[[링크]] 일부를 연결하지 못했어요");
 
-    setContent("");
-    setPositionText("");
-    setIsPublic(false);
+    // 저장한 글만 비운다 — 저장하는 사이 입력창에 더 들어온 글(사진에서 넣은 글 등)은 남긴다
+    setContent((cur) => (cur === sent ? "" : cur.startsWith(sent) ? cur.slice(sent.length).replace(/^\s+/, "") : cur));
+    // 위치·공개 설정도 저장하는 사이 바꿨으면(다음 메모 것) 그대로 둔다
+    setPositionText((cur) => (cur === sentPosition ? "" : cur));
+    setIsPublic((cur) => (cur === sentPublic ? false : cur));
     setSaving(false);
     await fetchMemos();
     await graph.reload();
@@ -300,6 +358,18 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
                   >
                     {isPublic ? "🌍 공개" : "🔒 나만"}
                   </button>
+                  {/* 좁은 화면(휴대폰)에서는 버튼이 한 줄에 다 안 들어간다 → 여기서 줄을 바꿔 "📷 사진 · 🔗 메모 잇기"를 둘째 줄에 모은다 */}
+                  <span aria-hidden className="basis-full h-0 sm:hidden" />
+                  {/* 책 사진에서 글 가져오기 */}
+                  <button
+                    type="button"
+                    onClick={handlePhotoButton}
+                    disabled={saving}
+                    title="책 사진에서 고른 부분의 글자를 읽어 입력창에 넣어요"
+                    className="min-h-9 px-2.5 rounded-lg text-xs font-medium bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-white/15 transition-colors disabled:opacity-40"
+                  >
+                    📷 사진
+                  </button>
                 </>
               ),
               end: (
@@ -313,6 +383,7 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
               ),
             }}
           />
+          <input ref={fileInputRef} type="file" accept="image/*" onChange={handlePhotoChosen} className="hidden" />
           <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
             저장하면 🏷 태그가 자동으로 붙고, 같은 태그의 메모와 이어져요
           </p>
@@ -416,7 +487,12 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
                       >
                         <NoteText content={memo.content} refIndex={graph.refIndex} onOpen={setDetailId} />
                       </p>
-                      <TagChips tags={noteTags(live)} pending={graph.taggingIds.has(memo.id)} className="mt-2" />
+                      <TagChips
+                        bookTag={bookTitleTag(book.title)}
+                        tags={noteTags(live)}
+                        pending={graph.taggingIds.has(memo.id)}
+                        className="mt-2"
+                      />
                       <div className="flex items-center gap-1 mt-2 -ml-2.5">
                         {deleteConfirmId === memo.id ? (
                           <>
@@ -492,6 +568,21 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
             tagIndex={graph.tagIndex}
             onLink={setPickerMemoId}
             onClose={() => setDetailId(null)}
+          />
+        )}
+
+        {/* 📷 사진에서 글 가져오기 (사진이 바뀌면 key로 새로 그린다 — 고른 네모는 초기화, 읽어 둔 글은 photoText로 이어받는다) */}
+        {photoOpen && photoUrl && (
+          <PhotoTextModal
+            key={photoUrl}
+            src={photoUrl}
+            initialText={photoText}
+            onTextChange={setPhotoText}
+            truncated={photoTruncated}
+            onTruncatedChange={setPhotoTruncated}
+            onInsert={handlePhotoInsert}
+            onPickAnother={() => fileInputRef.current?.click()}
+            onClose={handlePhotoClose}
           />
         )}
 

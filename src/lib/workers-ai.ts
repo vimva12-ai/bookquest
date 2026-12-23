@@ -8,9 +8,16 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 // 앞 모델이 실패하면(시간 초과·형식 오류) 다음 모델. 무료 한도 오류면 다음 모델도 같은 한도라 바로 멈춘다
 export const AI_MODELS = ["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
 
+// 그림을 읽을 수 있는 모델 (사진에서 글 가져오기 — /api/notes/photo-text).
+// AI_MODELS의 두 번째(Llama 3.3)는 글만 읽는 모델이라, 그림 호출은 이 모델 하나만 쓰고 다음 모델로 넘어가지 않는다.
+// 2026-12-23 시험: Llama 4 Scout·Mistral Small 3.1은 한글 책 사진을 더 부정확하게 읽었다.
+export const VISION_MODEL = AI_MODELS[0];
+
 export type AiBinding = { run: (model: string, input: unknown) => Promise<unknown> };
 
-type ChatMessage = { role: "system" | "user"; content: string };
+// 그림은 OpenAI 방식의 content 배열로 보낸다: [{ type: "text", … }, { type: "image_url", image_url: { url: "data:image/jpeg;base64,…" } }]
+export type ChatContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+type ChatMessage = { role: "system" | "user"; content: string | ChatContentPart[] };
 
 // ai.run에 넘길 입력을 모델에 맞게 만든다.
 // Gemma 4는 "생각하기"(추론)가 기본으로 켜져 있다 (Cloudflare 모델 문서: chat_template_kwargs.enable_thinking 기본값 true).
@@ -43,6 +50,12 @@ export function responseText(out: unknown): string {
   if (o?.response && typeof o.response === "object") return JSON.stringify(o.response);
   const c = o?.choices?.[0]?.message?.content;
   return typeof c === "string" ? c : "";
+}
+
+// 답이 끝난 이유 ("stop" = 다 씀, "length" = max_tokens에 걸려 잘림). 모르면 null
+export function finishReason(out: unknown): string | null {
+  const finish = (out as { choices?: { finish_reason?: unknown }[] } | null)?.choices?.[0]?.finish_reason;
+  return typeof finish === "string" ? finish : null;
 }
 
 // 답이 비었을 때 원인을 로그로 남기기 위한 요약 (본문은 넣지 않는다 — 글자 수와 끝난 이유, 생각에 쓴 토큰 수만)

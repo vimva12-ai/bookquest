@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { friendlyNoteDate, linkWikiTargets, noteOriginLabel, sourceAppLabel } from "@/lib/notes";
 import { positionLabel, usualUnit, type MemoPosition } from "@/lib/memo-position";
-import { cleanTags, matchesTagQuery, noteTags, tagRelated, topTags } from "@/lib/tags";
+import { bookTitleTag, cleanTags, matchesTagQuery, noteTags, tagRelated, topTags } from "@/lib/tags";
 import { plainNoteText } from "@/lib/wikilinks";
 import { toLocalDateStr } from "@/lib/date";
 import { TagChips } from "@/components/notes/TagChips";
@@ -112,11 +112,26 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
     return hay.includes(textQuery);
   }
 
+  // 책 메모의 "책 제목 태그" (DB에 없고 책 제목에서 만든다 — src/lib/tags.ts의 bookTitleTag). 책 메모가 아니면 ""
+  const bookTagOf = (n: ReadingNote): string =>
+    n.source === "book" && n.book_id ? bookTitleTag(bookTitleById.get(n.book_id)) : "";
+
   // 태그로 찾을 때는 책 메모·외부 메모를 가리지 않고 모은다.
   // 있는 태그와 똑같으면 정확히 그 태그만(칩 숫자와 맞게), 아니면 앞부분 입력 중이므로 포함 검색
   const exactTag = Boolean(tagQuery) && tagIndex.has(tagQuery.toLowerCase());
+  // "#책제목"으로 쳐도 그 책 메모가 나온다. 일반 태그 찾기(matchesTagQuery)는 예전 그대로 두고 결과에 더하기만 한다.
+  // - 똑같은 일반 태그가 있으면 책 제목으로는 더하지 않는다 (칩 숫자와 결과 수가 같게)
+  // - 메모가 있는 책의 제목 태그와 똑같으면 그 책만, 아니면 입력 중이므로 포함 검색
+  const tagQueryKey = tagQuery.toLowerCase();
+  const exactBookTag =
+    Boolean(tagQuery) && !exactTag && booksWithNotes.some((b) => bookTitleTag(b.title).toLowerCase() === tagQueryKey);
+  const matchesBookTag = (n: ReadingNote): boolean => {
+    if (exactTag) return false;
+    const tag = bookTagOf(n).toLowerCase();
+    return Boolean(tag) && (exactBookTag ? tag === tagQueryKey : tag.includes(tagQueryKey));
+  };
   const visible = tagQuery
-    ? notes.filter((n) => matchesTagQuery(n, tagQuery, exactTag))
+    ? notes.filter((n) => matchesTagQuery(n, tagQuery, exactTag) || matchesBookTag(n))
     : (section === "external" ? externalNotes : bookNotes).filter(
         (n) => (section !== "book" || !bookFilter || n.book_id === bookFilter) && matchesText(n)
       );
@@ -139,6 +154,13 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
   function searchTag(tag: string) {
     setQuery(`#${tag}`);
     if (section === "graph") setSection("book");
+  }
+
+  // 책 제목 태그를 누르면 태그 검색이 아니라 "그 책 메모만 보기"(책 필터)로 간다 — 제목이 같은 책끼리 섞이지 않게
+  function showBook(bookId: string) {
+    setQuery("");
+    setSection("book");
+    setBookFilter(bookFilter === bookId && section === "book" && !q ? null : bookId);
   }
 
   useEffect(() => {
@@ -364,6 +386,9 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
               <NoteText content={note.content} refIndex={refIndex} onOpen={setDetailId} />
             </p>
             <TagChips
+              bookTag={bookTagOf(note) || undefined}
+              onBookTagClick={note.book_id ? () => showBook(note.book_id!) : undefined}
+              bookTagActive={section === "book" && !q && Boolean(bookFilter) && bookFilter === note.book_id}
               tags={noteTags(note)}
               onTagClick={searchTag}
               activeTag={tagQuery}

@@ -18,7 +18,7 @@ import { dayLabel, moodInfo, noteDate, noteIcon, noteKind, type NoteKind } from 
 import { noteOriginLabel } from "@/lib/notes";
 import { positionLabel } from "@/lib/memo-position";
 import { buildBookPlaces, buildBookThread, buildTagThread, threadGapLabel, type ThreadMode, type ThreadOrder } from "@/lib/tag-thread";
-import { noteTags, topTags } from "@/lib/tags";
+import { bookTitleTag, noteTags, topTags } from "@/lib/tags";
 import type { ReadingNote } from "@/types/database";
 
 interface Props {
@@ -330,7 +330,12 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
                             >
                               <NoteText content={note.content} refIndex={refIndex} onOpen={onOpen} />
                             </p>
-                            <TagChips tags={noteTags(note)} activeTags={selected} className="mt-2" />
+                            <TagChips
+                              bookTag={note.source === "book" && note.book_id ? bookTitleTag(bookTitleById.get(note.book_id)) : undefined}
+                              tags={noteTags(note)}
+                              activeTags={selected}
+                              className="mt-2"
+                            />
                           </article>
                         );
                       })}
