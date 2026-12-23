@@ -4,13 +4,15 @@
 // - 책 메모·외부 메모·일기를 함께, 글 전체를 보여 준다. 메모를 누르면 메모 상세(NoteDetailModal)
 // - 태그가 2개 이상이면 "하나라도 있는 메모 / 모두 있는 메모"를 고를 수 있다
 // - 고르기·정렬은 src/lib/tag-thread.ts. DB에 저장하지 않고 화면에서 계산한다
-// - 아래 "✨ 핵심 요약해서 공유하기" → 지금 읽는 메모를 AI로 요약해 글로 공유한다 (ThreadSummaryModal)
+// - 아래 버튼 두 개로 지금 읽는 메모를 글로 공유한다: "📝 메모 모아서 공유"(원문을 하나씩 구분, ThreadMemosModal) /
+//   "✨ 요약해서 공유"(AI 요약, ThreadSummaryModal)
 // - 노트 탭의 태그 줄·태그 검색 결과, 연결 지도의 태그 별자리에서 연다. NoteDetailModal(z-[55]) 아래 → z-50
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NoteText } from "@/components/notes/NoteText";
 import { TagChips } from "@/components/notes/TagChips";
+import { ThreadMemosModal } from "@/components/notes/ThreadMemosModal";
 import { ThreadSummaryModal } from "@/components/notes/ThreadSummaryModal";
 import { dayLabel, moodInfo, noteDate, noteIcon, noteKind, type NoteKind } from "@/lib/journal";
 import { noteOriginLabel } from "@/lib/notes";
@@ -53,7 +55,7 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
   const [order, setOrder] = useState<ThreadOrder>("old");
   const [pageSort, setPageSort] = useState(false);
   const [picking, setPicking] = useState(!bookId && initialTags.length === 0);
-  const [summarizing, setSummarizing] = useState(false);
+  const [sharing, setSharing] = useState<"memos" | "summary" | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -67,13 +69,13 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
   }, []);
 
   useEffect(() => {
-    if (covered || summarizing) return;
+    if (covered || sharing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [covered, summarizing, onClose]);
+  }, [covered, sharing, onClose]);
 
   const allTags = useMemo(() => topTags(notes, Infinity), [notes]);
   const days = useMemo(
@@ -91,7 +93,8 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
 
   const isSelected = (tag: string) => selected.some((t) => t.toLowerCase() === tag.toLowerCase());
 
-  const closeSummary = useCallback(() => setSummarizing(false), []);
+  const closeShare = useCallback(() => setSharing(null), []);
+  const ShareModal = sharing === "memos" ? ThreadMemosModal : ThreadSummaryModal;
 
   function toggleTag(tag: string) {
     const next = isSelected(tag) ? selected.filter((t) => t.toLowerCase() !== tag.toLowerCase()) : [...selected, tag];
@@ -339,25 +342,31 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
           </div>
 
           {count > 0 && (
-            <div className="flex-shrink-0 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white dark:bg-[#242B24] border-t border-[#E3DED5] dark:border-[#333D33]">
+            <div className="flex-shrink-0 grid grid-cols-2 gap-2 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white dark:bg-[#242B24] border-t border-[#E3DED5] dark:border-[#333D33]">
               <button
-                onClick={() => setSummarizing(true)}
-                className="w-full min-h-11 rounded-xl text-sm font-semibold text-white bg-[#3D5A3E] dark:bg-[#4E7A4C]"
+                onClick={() => setSharing("memos")}
+                className="min-h-11 rounded-xl text-sm font-semibold text-[#3D5A3E] dark:text-[#6BA368] bg-[#5B8C5A]/15"
               >
-                ✨ 핵심 요약해서 공유하기
+                📝 메모 모아서 공유
+              </button>
+              <button
+                onClick={() => setSharing("summary")}
+                className="min-h-11 rounded-xl text-sm font-semibold text-white bg-[#3D5A3E] dark:bg-[#4E7A4C]"
+              >
+                ✨ 요약해서 공유
               </button>
             </div>
           )}
         </div>
       </div>
 
-      {summarizing && (
-        <ThreadSummaryModal
-          notes={days.flatMap((d) => d.notes)}
+      {sharing && (
+        <ShareModal
+          notes={groups.flatMap((g) => g.notes)}
           tags={selected}
           bookId={bookId}
           bookTitleById={bookTitleById}
-          onClose={closeSummary}
+          onClose={closeShare}
         />
       )}
     </>

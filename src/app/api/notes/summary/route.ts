@@ -15,9 +15,9 @@ import {
   enoughToSummarize,
   parseSummary,
   summaryNotes,
-  summaryTags,
   type ThreadSummary,
 } from "@/lib/thread-summary";
+import { shareTags } from "@/lib/thread-share";
 import { AI_MODELS, chatInput, getAi, isQuotaError, responseMeta, responseText, withTimeout } from "@/lib/workers-ai";
 
 const AI_TIMEOUT_MS = 30_000;
@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
     const { data } = await supabase.from("books").select("id, title").eq("user_id", userId).in("id", bookIds);
     for (const b of data ?? []) bookTitleById.set(b.id, b.title);
   }
-  const { prompt, clipped } = buildSummaryPrompt(notes, summaryTags(strings(body?.tags), notes), bookTitleById);
+  const { prompt, clipped } = buildSummaryPrompt(notes, shareTags(strings(body?.tags), notes), bookTitleById);
 
   for (const model of AI_MODELS) {
     const callMs = Math.min(AI_TIMEOUT_MS, started + REQUEST_HARD_LIMIT_MS - Date.now());

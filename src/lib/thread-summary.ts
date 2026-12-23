@@ -1,8 +1,8 @@
 // 이 파일이 하는 일: "연결해서 읽기"의 메모들을 AI로 요약할 때 쓰는 프롬프트 만들기 + AI 답 검증 + 공유할 글 만들기
 // (DOM·DB·AI 호출 없음 — /api/notes/summary와 ThreadSummaryModal이 함께 쓴다)
-// - 공유하려고 만드는 글이라 일기는 언제나 뺀다 (summaryNotes. 서버도 source <> 'journal'로 다시 거른다)
+// - 공유하려고 만드는 글이라 일기는 언제나 뺀다 (shareableNotes. 서버도 source <> 'journal'로 다시 거른다)
 // - 메모가 많거나 길면 글자 수를 나눠 가져 앞부분만 보낸다 (무료 한도) → clipped로 알린다
-import { noteTags } from "@/lib/tags";
+import { SHARE_FOOT, shareHead, shareableNotes, type ShareFrom } from "@/lib/thread-share";
 import { plainNoteText } from "@/lib/wikilinks";
 import type { ReadingNote } from "@/types/database";
 
@@ -36,9 +36,7 @@ export const SUMMARY_SYSTEM_PROMPT = `너는 독서 메모 여러 개를 읽고,
 
 /** 요약에 넣을 메모: 일기와 빈 메모를 빼고 오래된 것부터. 너무 많으면 앞뒤가 고르게 남도록 골라낸다 */
 export function summaryNotes<T extends SummaryNote>(notes: T[]): T[] {
-  const picked = notes
-    .filter((n) => n.source !== "journal" && plainNoteText(n.content).trim())
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
+  const picked = shareableNotes(notes).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
   if (picked.length <= MAX_SUMMARY_NOTES) return picked;
   const step = (picked.length - 1) / (MAX_SUMMARY_NOTES - 1);
   return Array.from({ length: MAX_SUMMARY_NOTES }, (_, i) => picked[Math.round(i * step)]);
@@ -46,12 +44,6 @@ export function summaryNotes<T extends SummaryNote>(notes: T[]): T[] {
 
 export function enoughToSummarize(notes: SummaryNote[]): boolean {
   return notes.reduce((sum, n) => sum + oneLine(n.content).length, 0) >= MIN_TOTAL_CHARS;
-}
-
-/** 고른 태그 중 요약에 넣는 메모에 실제로 붙은 것만 (일기에만 있는 태그가 공유 글에 나가지 않게) */
-export function summaryTags(tags: string[], notes: SummaryNote[]): string[] {
-  const has = new Set(notes.flatMap((n) => noteTags(n)).map((t) => t.toLowerCase()));
-  return tags.filter((t) => has.has(t.toLowerCase()));
 }
 
 function oneLine(content: string): string {
@@ -112,18 +104,12 @@ export function parseSummary(text: string): Pick<ThreadSummary, "summary" | "poi
   return summary.length >= MIN_SUMMARY_CHARS && points.length > 0 ? { summary, points } : null;
 }
 
-/** 공유할 글. bookTitle이 있으면 책 한 권, 없으면 태그로 모은 메모 */
-export function buildShareText(
-  result: ThreadSummary,
-  from: { bookTitle: string } | { tags: string[]; bookTitles: string[] }
-): string {
-  const head: string[] = [];
-  if ("bookTitle" in from) {
-    head.push(`📖 「${from.bookTitle}」 메모 ${result.used}개 요약`);
-  } else {
-    head.push(`🧵 ${from.tags.map((t) => `#${t}`).join(" ")} 메모 ${result.used}개 요약`);
-    const more = from.bookTitles.length - 3;
-    if (from.bookTitles.length) head.push(`📖 ${from.bookTitles.slice(0, 3).join(", ")}${more > 0 ? ` 외 ${more}권` : ""}`);
+/** 공유할 글. bookTitles는 태그로 모은 메모가 나온 책들 */
+export function buildShareText(result: ThreadSummary, from: ShareFrom, bookTitles: string[]): string {
+  const head = [`${shareHead(from)} 메모 ${result.used}개 요약`];
+  if ("tags" in from && bookTitles.length) {
+    const more = bookTitles.length - 3;
+    head.push(`📖 ${bookTitles.slice(0, 3).join(", ")}${more > 0 ? ` 외 ${more}권` : ""}`);
   }
-  return `${head.join("\n")}\n\n${result.summary}\n\n${result.points.map((p) => `• ${p}`).join("\n")}\n\n— Book Quest에서 정리 📚`;
+  return `${head.join("\n")}\n\n${result.summary}\n\n${result.points.map((p) => `• ${p}`).join("\n")}\n\n${SHARE_FOOT}`;
 }
