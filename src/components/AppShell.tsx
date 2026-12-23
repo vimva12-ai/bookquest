@@ -308,14 +308,13 @@ export function AppShell({
   // 퀘스트 생성 (시드 기반, 날짜 고정) + 진행도 계산
   const quests = useMemo(
     () => applyQuestProgress(
-      generateQuests(books, DEFAULT_USER_READING_STATS, today),
+      generateQuests(books, DEFAULT_USER_READING_STATS, today, logs),
       logs,
       books,
-      character.profile.streak,
       notes,
       today,
     ),
-    [books, logs, character.profile.streak, notes, today]
+    [books, logs, notes, today]
   );
 
   return (

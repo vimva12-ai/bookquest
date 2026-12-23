@@ -117,7 +117,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 | `stats.ts` | 장르↔스탯 매핑(`GENRE_INFO`), 장비 7등급 상수(`EQUIPMENT_TIERS`), 부위 6종(`EQUIPMENT_SLOTS`). `PAGES_PER_STAT=50` (50p당 스탯 +1) |
 | `titles.ts` | 칭호 정의. `buildTitleContext()` → `getNewlyUnlockedTitles()`로 신규 해금 확인 |
 | `achievements.ts` | 27개 업적 정의. `AchievementStats` 인터페이스로 진행도 계산. **`memoCount`는 현재 항상 0** — `MemoModal`(메모 CRUD)은 완전히 구현됐으나 AppShell의 `achievementStats` 계산에서 `reading_notes`를 집계하지 않아 메모 관련 업적(예: `memo_10`)은 달성 불가 상태. |
-| `quests.ts` | 날짜 시드 기반 의사난수로 일/주/월 퀘스트 3개씩 생성. 같은 날짜면 항상 같은 퀘스트. 주간 퀘스트를 고르는 시드는 그 주 월요일 날짜(`src/lib/date.ts`의 `weekStartOf`)라서 어떤 퀘스트가 뽑히는지는 **월요일에만** 바뀐다 — 주간 진행도를 세는 기간(월~일)과 같은 기준이다. 단, "특정 책 N쪽 더 읽기"류는 읽는 중인 책 목록과 남은 쪽수로 매번 다시 계산하므로 대상 책·목표 쪽수가 주중에도 달라질 수 있고, "7일 연속 독서"는 이번 주가 아니라 전체 스트릭으로 센다. 셔플은 시드 기반 Fisher–Yates — **`sort(() => r() - 0.5)` 금지**(정렬 결과가 JS 엔진마다 달라 서버(Node/workerd)와 브라우저(Chrome/Safari)의 퀘스트가 어긋나고 하이드레이션 오류가 난다). **DB 저장 없음 — 클라이언트에서 실시간 계산**. 실제 읽기 통계가 없을 때 `DEFAULT_USER_READING_STATS` 상수를 폴백으로 사용. 메모 퀘스트는 **책 메모만** 집계한다 (`AppShell.refreshNotes`가 `source = 'book'`으로 필터, 외부 메모는 퀘스트·EXP 미반영). |
+| `quests.ts` | 날짜 시드 기반 의사난수로 일/주/월 퀘스트 3개씩 생성. 같은 기간에는 퀘스트를 고르는 시드가 같다. 주간 시드는 그 주 월요일 날짜(`src/lib/date.ts`의 `weekStartOf`)라서 **월요일에만** 바뀐다 — 주간 진행도를 세는 기간(월~일)과 같은 기준이다. **"특정 책" 퀘스트(일일 "N쪽까지 읽기"·주간 "N쪽 더 읽기"·월간 "완독하기")는 기간이 시작할 때의 상태로 만든다**: 후보는 읽는 중인 책 + 그 기간에 완독한 책 가운데 기간 시작 전에 서재에 넣은 책(id 순)이고, 목표는 `generateQuests`에 넘긴 `logs`로 기간이 시작할 때 읽은 쪽을 되짚어 계산한다 → 기간 도중에 기록하거나, 기록으로 다 읽거나, 새 책을 넣어도 책·목표가 그대로다. 달라질 수 있는 경우: 후보인 책을 지울 때, 전체 쪽수를 고칠 때, 상태만 바꿀 때(찜↔읽는 중↔완독 — 언제 바꿨는지 기록이 없다. 수정 화면에서 상태만 완독으로 바꿔 읽은 쪽수가 전체 쪽수보다 적은 책은 쪽수 퀘스트 후보에서 빠진다), 기록이 빠졌을 때. 후보를 가릴 때 책을 넣은 날·다 읽은 날은 `localDateOfInstant`가 아니라 항상 한국 날짜(`todayInTimeZone(DEFAULT_TIME_ZONE, …)`)로 바꾼다 — 해외 시간대 기기에서도 서버와 같은 책이 뽑혀야 첫 화면이 어긋나지 않는다. 후보가 없으면 그 자리에 다른 퀘스트가 들어간다. 진행도는 퀘스트의 `bookId`로 센다(제목으로 세면 같은 제목의 책·제목 속 큰따옴표에서 틀린다). "N일 연속 독서"(주간 7일·월간 15일)는 프로필 스트릭이 아니라 **그 기간 안에서 가장 길게 이어 읽은 날 수**(`longestRunInRange`)로 센다 — 스트릭을 쓰면 월요일·1일에 바로 달성된다. 셔플은 시드 기반 Fisher–Yates — **`sort(() => r() - 0.5)` 금지**(정렬 결과가 JS 엔진마다 달라 서버(Node/workerd)와 브라우저(Chrome/Safari)의 퀘스트가 어긋나고 하이드레이션 오류가 난다). **DB 저장 없음 — 클라이언트에서 실시간 계산**. 실제 읽기 통계가 없을 때 `DEFAULT_USER_READING_STATS` 상수를 폴백으로 사용. 메모 퀘스트는 **책 메모만** 집계한다 (`AppShell.refreshNotes`가 `source = 'book'`으로 필터, 외부 메모는 퀘스트·EXP 미반영). |
 
 ### 스탯 계산 방식
 
@@ -262,7 +262,7 @@ const today = toLocalDateStr(); // 로컬 시간대 기준 YYYY-MM-DD
 
 **첫 화면(서버에서 그려지는 화면)에 날짜 계산을 넣을 때** — 렌더 중에 `new Date()`·`toLocalDateStr()`을 직접 부르지 않는다. 서버(Cloudflare Workers)는 UTC라서 한국 시간 자정~오전 9시에는 서버의 "오늘"이 어제고, 서버가 그린 글자와 브라우저가 그린 글자가 달라져 React 오류 #418(hydration mismatch)이 난다. (서재의 "N일 남음"·오늘의 퀘스트에서 실제로 났던 문제.)
 - `page.tsx`가 `serverToday`(한국 날짜, `todayInTimeZone()`)를 `AppShell`에 넘기고, `AppShell`은 `useToday(serverToday)`(`src/components/record/useToday.ts`)로 `today`를 얻는다. 이 훅은 `useSyncExternalStore`라서 화면을 이어받는 순간에는 서버와 같은 값을 쓰고, 브라우저 날짜가 다르면 그 직후 오류 없이 브라우저 값으로 바뀐다. 자정이 지나거나 앱으로 돌아와도 바뀐다.
-- 첫 화면의 날짜 계산은 이 `today` 문자열만 쓴다: `LibraryTab`의 `today` prop → `calcDailyTarget(book, today)`, `generateQuests(…, today)`·`applyQuestProgress(…, today)`.
+- 첫 화면의 날짜 계산은 이 `today` 문자열만 쓴다: `LibraryTab`의 `today` prop → `calcDailyTarget(book, today)`, `generateQuests(…, today, logs)`·`applyQuestProgress(…, today)`.
 - 날짜 차이는 `daysBetween(a, b)`(글자만으로 계산), 시각→날짜는 `localDateOfInstant()`(서버에서는 한국 날짜, 브라우저에서는 브라우저 날짜)를 쓴다. 모두 `src/lib/date.ts`에 있다.
 - 모달·기록 탭처럼 서버에서 그려지지 않는 화면은 `toLocalDateStr()`·`useToday()`(인자 없음)를 그대로 써도 된다.
 
