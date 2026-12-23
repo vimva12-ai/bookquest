@@ -662,6 +662,7 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
           bookTitleById={bookTitleById}
           initialTags={thread.tags}
           bookId={thread.bookId}
+          bookPages={books.find((b) => b.id === thread.bookId)?.total_pages}
           onOpen={setDetailId}
           covered={Boolean(detailId || pickerNote)}
           onClose={closeThread}

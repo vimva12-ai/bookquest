@@ -1,5 +1,6 @@
 // 이 파일이 하는 일: "🧵 연결해서 읽기" — 태그를 여러 개 골라 그 메모들을 시간순으로 한 줄로 이어 읽는다 (보기 전용)
 // - bookId를 주면 태그 대신 그 책 한 권의 메모를 모두 이어 읽는다 (연결 지도의 책 별에서 연다. 태그 고르기는 숨김)
+//   이때는 쓴 날짜순(기본) / 쪽수순을 고를 수 있다
 // - 책 메모·외부 메모·일기를 함께, 글 전체를 보여 준다. 메모를 누르면 메모 상세(NoteDetailModal)
 // - 태그가 2개 이상이면 "하나라도 있는 메모 / 모두 있는 메모"를 고를 수 있다
 // - 고르기·정렬은 src/lib/tag-thread.ts. DB에 저장하지 않고 화면에서 계산한다
@@ -9,10 +10,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NoteText } from "@/components/notes/NoteText";
 import { TagChips } from "@/components/notes/TagChips";
-import { dayLabel, moodInfo, noteIcon, noteKind, type NoteKind } from "@/lib/journal";
+import { dayLabel, moodInfo, noteDate, noteIcon, noteKind, type NoteKind } from "@/lib/journal";
 import { noteOriginLabel } from "@/lib/notes";
 import { positionLabel } from "@/lib/memo-position";
-import { buildBookThread, buildTagThread, threadGapLabel, type ThreadMode, type ThreadOrder } from "@/lib/tag-thread";
+import { buildBookPlaces, buildBookThread, buildTagThread, threadGapLabel, type ThreadMode, type ThreadOrder } from "@/lib/tag-thread";
 import { noteTags, topTags } from "@/lib/tags";
 import type { ReadingNote } from "@/types/database";
 
@@ -22,6 +23,7 @@ interface Props {
   bookTitleById: Map<string, string>;
   initialTags: string[]; // 비어 있으면 태그 고르기부터 보여 준다
   bookId?: string; // 있으면 이 책의 메모만 (initialTags는 쓰지 않는다)
+  bookPages?: number; // 그 책의 전체 쪽수 (쪽수와 퍼센트가 섞인 메모를 줄 세울 때)
   onOpen: (noteId: string) => void; // 메모 상세 열기
   covered: boolean; // 위에 다른 창(메모 상세·메모 잇기)이 떠 있음 → Esc로 이 창을 닫지 않는다
   onClose: () => void;
@@ -32,16 +34,22 @@ const MODES: { id: ThreadMode; label: string }[] = [
   { id: "all", label: "모두 있는 메모" },
 ];
 
+const SORTS = [
+  { byPage: false, label: "쓴 날짜순" },
+  { byPage: true, label: "쪽수순" },
+];
+
 const ORIGIN_COLOR: Record<NoteKind, string> = {
   book: "text-[#3D5A3E] dark:text-[#6BA368]",
   external: "text-[#B0652A] dark:text-[#E0A060]",
   journal: "text-[#5566A8] dark:text-[#A9B8F0]",
 };
 
-export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bookId, onOpen, covered, onClose }: Props) {
+export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bookId, bookPages, onOpen, covered, onClose }: Props) {
   const [selected, setSelected] = useState<string[]>(initialTags);
   const [mode, setMode] = useState<ThreadMode>("any");
   const [order, setOrder] = useState<ThreadOrder>("old");
+  const [pageSort, setPageSort] = useState(false);
   const [picking, setPicking] = useState(!bookId && initialTags.length === 0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -70,6 +78,13 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
     [notes, bookId, selected, mode, order]
   );
   const count = days.reduce((sum, d) => sum + d.notes.length, 0);
+  const places = useMemo(() => (bookId ? buildBookPlaces(notes, bookId, bookPages ?? 0) : []), [notes, bookId, bookPages]);
+  const placed = places.filter((p) => p.label !== null);
+  const byPage = pageSort && placed.length > 0;
+  const groups = byPage
+    ? places.map((p) => ({ key: p.label ?? "none", title: p.label ?? "쪽수 없음", gap: null, notes: p.notes }))
+    : days.map((d) => ({ key: d.date, title: dayLabel(d.date), gap: threadGapLabel(d.gapDays, order), notes: d.notes }));
+  const range = (byPage ? placed.map((p) => p.label) : groups.map((g) => g.title)) as string[];
 
   const isSelected = (tag: string) => selected.some((t) => t.toLowerCase() === tag.toLowerCase());
 
@@ -82,6 +97,11 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
 
   function changeMode(next: ThreadMode) {
     setMode(next);
+    listRef.current?.scrollTo({ top: 0 });
+  }
+
+  function changeSort(next: boolean) {
+    setPageSort(next);
     listRef.current?.scrollTo({ top: 0 });
   }
 
@@ -196,18 +216,40 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
             </div>
           )}
 
+          {/* 책 한 권: 쓴 날짜순 / 쪽수순 (위치를 적은 메모가 있을 때만) */}
+          {placed.length > 0 && (
+            <div className="grid grid-cols-2 gap-1 p-1 bg-[#E9E5DD] dark:bg-[#1A1F1A] rounded-xl">
+              {SORTS.map((s) => (
+                <button
+                  key={s.label}
+                  onClick={() => changeSort(s.byPage)}
+                  aria-pressed={byPage === s.byPage}
+                  className={`py-2 rounded-lg text-xs font-medium transition-colors ${
+                    byPage === s.byPage
+                      ? "bg-white dark:bg-[#242B24] text-[#3D5A3E] dark:text-[#6BA368] shadow-sm"
+                      : "text-gray-600 dark:text-gray-400"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {count > 0 && (
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 min-h-8">
               <p className="text-[13px] text-gray-600 dark:text-gray-300">
-                메모 {count}개 · {dayLabel(days[0].date)}
-                {days.length > 1 && ` → ${dayLabel(days[days.length - 1].date)}`}
+                메모 {count}개 · {range[0]}
+                {range.length > 1 && ` → ${range[range.length - 1]}`}
               </p>
-              <button
-                onClick={flipOrder}
-                className="flex-shrink-0 min-h-8 px-2.5 -mr-2.5 rounded-lg text-[13px] font-medium text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10"
-              >
-                ⇅ {order === "old" ? "오래된 글부터" : "최신 글부터"}
-              </button>
+              {!byPage && (
+                <button
+                  onClick={flipOrder}
+                  className="flex-shrink-0 min-h-8 px-2.5 -mr-2.5 rounded-lg text-[13px] font-medium text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10"
+                >
+                  ⇅ {order === "old" ? "오래된 글부터" : "최신 글부터"}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -238,55 +280,54 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
             </div>
           ) : (
             <ol className="ml-1.5 border-l-2 border-[#C4933F]/40">
-              {days.map((day) => {
-                const gap = threadGapLabel(day.gapDays, order);
-                return (
-                  <li key={day.date} className="pl-4 pb-5 last:pb-0">
-                    {gap && <p className="pb-4 text-xs text-gray-500 dark:text-gray-400">⋯ {gap}</p>}
-                    <h3 className="relative text-[13px] font-semibold text-[#8A6420] dark:text-[#E0B868]">
-                      <span
-                        aria-hidden
-                        className="absolute -left-[23px] top-1 w-3 h-3 rounded-full bg-[#C4933F] ring-4 ring-[#F5F2ED] dark:ring-[#1A1F1A]"
-                      />
-                      {dayLabel(day.date)}
-                    </h3>
-                    <div className="mt-2 flex flex-col gap-2.5">
-                      {day.notes.map((note) => {
-                        const kind = noteKind(note);
-                        const mood = kind === "journal" ? moodInfo(note.mood) : null;
-                        return (
-                          <article key={note.id} className="rounded-2xl p-4 bg-white dark:bg-[#242B24] shadow-sm">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className={`text-[13px] font-semibold truncate ${ORIGIN_COLOR[kind]}`}>
-                                {noteIcon(note)}{" "}
-                                {kind === "journal"
-                                  ? "일기"
+              {groups.map((group) => (
+                <li key={group.key} className="pl-4 pb-5 last:pb-0">
+                  {group.gap && <p className="pb-4 text-xs text-gray-500 dark:text-gray-400">⋯ {group.gap}</p>}
+                  <h3 className="relative text-[13px] font-semibold text-[#8A6420] dark:text-[#E0B868]">
+                    <span
+                      aria-hidden
+                      className="absolute -left-[23px] top-1 w-3 h-3 rounded-full bg-[#C4933F] ring-4 ring-[#F5F2ED] dark:ring-[#1A1F1A]"
+                    />
+                    {group.title}
+                  </h3>
+                  <div className="mt-2 flex flex-col gap-2.5">
+                    {group.notes.map((note) => {
+                      const kind = noteKind(note);
+                      const mood = kind === "journal" ? moodInfo(note.mood) : null;
+                      return (
+                        <article key={note.id} className="rounded-2xl p-4 bg-white dark:bg-[#242B24] shadow-sm">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-[13px] font-semibold truncate ${ORIGIN_COLOR[kind]}`}>
+                              {noteIcon(note)}{" "}
+                              {kind === "journal"
+                                ? "일기"
+                                : byPage
+                                  ? dayLabel(noteDate(note)) // 위치는 묶음 제목에 있으니 쓴 날짜
                                   : bookId
                                     ? (positionLabel(note) ?? "책 메모") // 책 제목은 위에 있으니 위치만
                                     : noteOriginLabel(note, bookTitleById)}
-                                {mood && ` ${mood.emoji}`}
-                              </span>
-                              <button
-                                onClick={() => onOpen(note.id)}
-                                className="flex-shrink-0 min-h-8 px-2 -my-1 -mr-2 rounded-lg text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
-                              >
-                                자세히 ›
-                              </button>
-                            </div>
-                            <p
+                              {mood && ` ${mood.emoji}`}
+                            </span>
+                            <button
                               onClick={() => onOpen(note.id)}
-                              className="mt-1.5 text-[15px] leading-7 text-gray-800 dark:text-gray-100 whitespace-pre-wrap break-words cursor-pointer"
+                              className="flex-shrink-0 min-h-8 px-2 -my-1 -mr-2 rounded-lg text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
                             >
-                              <NoteText content={note.content} refIndex={refIndex} onOpen={onOpen} />
-                            </p>
-                            <TagChips tags={noteTags(note)} activeTags={selected} className="mt-2" />
-                          </article>
-                        );
-                      })}
-                    </div>
-                  </li>
-                );
-              })}
+                              자세히 ›
+                            </button>
+                          </div>
+                          <p
+                            onClick={() => onOpen(note.id)}
+                            className="mt-1.5 text-[15px] leading-7 text-gray-800 dark:text-gray-100 whitespace-pre-wrap break-words cursor-pointer"
+                          >
+                            <NoteText content={note.content} refIndex={refIndex} onOpen={onOpen} />
+                          </p>
+                          <TagChips tags={noteTags(note)} activeTags={selected} className="mt-2" />
+                        </article>
+                      );
+                    })}
+                  </div>
+                </li>
+              ))}
             </ol>
           )}
         </div>
