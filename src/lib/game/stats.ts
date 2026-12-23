@@ -45,6 +45,24 @@ export const GENRE_INFO: Record<
 // 해당 장르 50페이지 읽을 때마다 스탯 +1
 export const PAGES_PER_STAT = 50;
 
+// 독서 기록 → 스탯 4종 (장르별 읽은 쪽 합계 ÷ PAGES_PER_STAT, 소수점 버림).
+// ⚠️ 반드시 그 사용자의 기록 "전부"를 넘길 것 — 일부만 넘기면 스탯이 실제보다 낮게 나온다.
+//    (Supabase는 한 번에 돌려주는 줄 수에 한도가 있다 → src/lib/reading/load-logs.ts의 loadAllLogs 사용)
+export function statsFromLogs(
+  logs: ReadonlyArray<{ pages_read: number; genre: Genre | string | null }>
+): Record<Genre, number> {
+  const pages: Record<Genre, number> = { wisdom: 0, empathy: 0, insight: 0, creation: 0 };
+  for (const log of logs) {
+    if (log.genre && log.genre in pages) pages[log.genre as Genre] += log.pages_read;
+  }
+  return {
+    wisdom: Math.floor(pages.wisdom / PAGES_PER_STAT),
+    empathy: Math.floor(pages.empathy / PAGES_PER_STAT),
+    insight: Math.floor(pages.insight / PAGES_PER_STAT),
+    creation: Math.floor(pages.creation / PAGES_PER_STAT),
+  };
+}
+
 // ─── 장비 등급 ──────────────────────────────────────────
 
 export const EQUIPMENT_TIERS: Array<{

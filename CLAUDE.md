@@ -28,6 +28,7 @@ cd android && ./gradlew assembleRelease  # 안드로이드 APK (JDK 21, ~/Librar
 4. **StatsTab에서 AppShell state 변경이 자동 반영된다고 가정 금지** → StatsTab은 마운트 시 Supabase를 직접 fetch하므로 다른 탭에서 books/logs가 변경되어도 StatsTab에 즉시 반영되지 않는다. 최신 데이터를 보려면 탭 재진입(언마운트→마운트)이 필요하다.
 5. **`src/middleware.ts`를 `proxy.ts`로 바꾸지 말 것** (Next 16의 deprecation 경고·`AGENTS.md`의 "Heed deprecation notices"가 있어도) → `proxy.ts`는 Node.js 런타임 고정이고, `@opennextjs/cloudflare`는 Node.js 미들웨어를 "experimental, not officially maintained"로 취급한다. Edge 런타임 `middleware.ts`가 OpenNext 공식 지원 경로다. OpenNext가 Node.js 미들웨어를 정식 지원할 때까지 유지.
 6. **Cloudflare Pages로 되돌리지 말 것** (`wrangler.jsonc`에 `pages_build_output_dir`를 넣거나 `wrangler pages ...` 명령으로 바꾸지 말 것) → Pages Git 빌드는 배포 단계에서 자기 쪽 wrangler 3.x로 `_worker.js`를 다시 묶는데, 그 Node 폴리필이 Next 16과 맞지 않아 운영이 500으로 죽었다 (2026-12-15). 배포 섹션 참고.
+7. **`reading_logs`·`reading_notes`를 "전부" 가져와 더하거나 세는 곳에서 `.select()` 한 번으로 끝내지 말 것** → `src/lib/reading/load-logs.ts`의 `loadAllLogs`·`loadAllBookNotes`(원리는 `src/lib/supabase/fetch-all.ts`의 `fetchAllById`)를 쓴다. Supabase(PostgREST)는 한 번에 돌려주는 줄 수에 한도가 있고(대시보드 "Max rows", 기본 1000줄) **넘으면 오류 없이 일부만 온다** — 그대로 더하면 스탯이 줄어든 채 `user_stats`에 저장되고 퀘스트 진행도가 틀어진다. 이 함수들은 응답마다 전체 줄 수(`count: "exact"`)를 받아 다 받았는지 확인하고, 덜 받았으면 마지막 `id` 다음부터 이어 받는다. **전부 받지 못하면 `null`을 돌려주므로, `null`일 때는 합계를 저장하지 말 것.**
 
 ## 프리뷰 정책
 
@@ -51,7 +52,7 @@ cd android && ./gradlew assembleRelease  # 안드로이드 APK (JDK 21, ~/Librar
 
 ### 핵심 컴포넌트 역할
 
-- **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 `Promise.all`로 **동시에** 조회하고 없으면 신규 행 생성(`users`를 먼저 만들고 — 나머지가 FK로 참조 — `user_stats`·`user_equipment`는 동시에). 만들다 중복 오류(같은 새 사용자의 첫 요청이 동시에 온 경우)로 행을 못 받으면 한 번 다시 읽고, 그래도 없으면 오류를 던진다(빈 캐릭터로 그리지 않음). `AppShell`에 initialData로 전달. 로그인 확인은 `getClaimsSafe()`(아래 middleware 항목). 조회를 하나씩 `await`하는 코드로 되돌리지 말 것 — Worker→Supabase 한 번이 운영에서 약 0.16초라 6번 이어 붙이면 1초가 넘는다. 데이터를 받는 동안 `src/app/loading.tsx`(뼈대 화면)가 먼저 스트리밍된다.
+- **`src/app/page.tsx`** — 서버 컴포넌트. 첫 로드 시 users/user_stats/user_equipment/user_titles/books/reading_logs 6개 테이블을 `Promise.all`로 **동시에** 조회하고 없으면 신규 행 생성(`users`를 먼저 만들고 — 나머지가 FK로 참조 — `user_stats`·`user_equipment`는 동시에). 만들다 중복 오류(같은 새 사용자의 첫 요청이 동시에 온 경우)로 행을 못 받으면 한 번 다시 읽고, 그래도 없으면 오류를 던진다(빈 캐릭터로 그리지 않음). `AppShell`에 initialData로 전달. 독서 기록은 `loadFirstScreenLogs`로 **요청 1번에 최근 것부터** 받는다 — 응답 한도(Critical Rules #7)를 넘으면 최근 것만 오고 `initialLogsComplete`가 false가 되어, 화면이 뜬 뒤 AppShell이 `refreshLogs`로 전부 다시 받는다(서버에서 끝까지 받으면 첫 화면의 조회 횟수가 늘어난다). 최근 것부터 받으므로 "이번 달 1일과 이번 주 월요일 중 더 이른 날"부터의 기록이 한도 안에 다 들어오면(기본 1000줄이면 사실상 항상) 독서 기록으로 세는 퀘스트는 첫 화면부터 맞다(메모 퀘스트는 메모를 화면이 뜬 뒤 받으므로 예외). AppShell은 `logsComplete` state로 "전부 받았는지"를 들고 있고, "잊은 책" 알림은 전부 받은 뒤에만 판단한다(일부만으로 판단하면 읽은 책을 잊은 책으로 띄운다). 전부 받기에 실패하면 앱으로 돌아오거나 인터넷이 다시 연결될 때 다시 시도한다. 로그인 확인은 `getClaimsSafe()`(아래 middleware 항목). 조회를 하나씩 `await`하는 코드로 되돌리지 말 것 — Worker→Supabase 한 번이 운영에서 약 0.16초라 6번 이어 붙이면 1초가 넘는다. 데이터를 받는 동안 `src/app/loading.tsx`(뼈대 화면)가 먼저 스트리밍된다.
 - **`src/components/AppShell.tsx`** — 유일한 상태 관리 허브. `character`(프로필+스탯+장비+칭호)와 `books`, `logs`를 `useState`로 보관. 탭 전환, EXP/골드 갱신, 스트릭 업데이트, 칭호 자동 해금, 장비 구매 로직이 모두 여기 있다. 각 탭 컴포넌트는 데이터를 props로 받고 game economy mutation은 콜백으로 위임한다. `quests`는 `useMemo`로 날짜 시드 기반 생성 (DB 저장 없음). 메모 목록(`reading_notes`)은 `refreshNotes`로 별도 관리. `forgottenBooks` state에 7일 이상 미열람 중인 reading 상태 책을 저장하고 리마인드 배너를 표시한다 (하루 1회, `localStorage` 키 `'bq-reminder-date'`로 중복 방지).
 - **`src/middleware.ts`** — 모든 요청에서 Supabase 세션 쿠키 갱신. 미인증 사용자는 `/login`으로 리다이렉트. 로그인 확인은 `supabase.auth.getClaims()` — 프로젝트가 ES256 비대칭 키를 써서 토큰 서명을 공개키(JWKS, 10분 캐시)로 직접 검증하므로 보통 네트워크 왕복이 없다. `getUser()`는 매번 Supabase Auth 서버에 다녀오므로 미들웨어·`page.tsx`에서 쓰지 않는다(차이: 다른 곳에서 로그아웃시켜도 이미 받은 토큰은 만료(최대 1시간)까지 통과한다. RLS(`auth.uid() = user_id`)는 남의 데이터만 막고 이 토큰은 막지 못한다 — 즉시 끊어야 하면 `getUser()`로 되돌려야 한다). 직접 부르지 말고 `src/lib/supabase/claims.ts`의 `getClaimsSafe()`를 쓴다 — `getClaims()`는 토큰 exp가 지났거나 없으면 오류를 돌려주지 않고 던져서, 쿠키가 어긋난 세션이면 `/login`까지 500이 된다. 리다이렉트 응답에도 갱신된 세션 쿠키를 복사한다(`redirectTo`). Edge 런타임. Next 16에서 파일명이 deprecated(빌드 시 경고 출력)지만 Cloudflare 호환을 위해 의도적으로 유지 → Critical Rules #5. `BYPASS_PATHS`(`/api/mcp`, `/.well-known/`)는 세션 처리·리다이렉트 없이 그대로 통과시킨다 — Claude 커넥터는 쿠키 없이 Bearer 토큰으로 호출하므로 `/login` 리다이렉트가 끼면 안 된다. `matcher`는 정적 파일·`favicon.ico`·`manifest.webmanifest`를 뺀다 (브라우저가 매니페스트를 쿠키 없이 받아 가서, 리다이렉트되면 설치 아이콘이 깨진다).
 
@@ -121,15 +122,15 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 ### 스탯 계산 방식
 
-`AppShell.refreshStats()`에서 `reading_logs.genre`를 직접 집계한다 (books join 없음). 장르별 합산 페이지 ÷ 50 = 스탯값으로 `user_stats`를 덮어쓴다. 책을 삭제해도 `reading_logs`의 `genre` 컬럼이 남아있어 스탯이 보존된다.
+`AppShell.saveStats(allLogs)`가 `statsFromLogs`(`src/lib/game/stats.ts`)로 `reading_logs.genre`를 직접 집계한다 (books join 없음). 장르별 합산 페이지 ÷ 50 = 스탯값으로 `user_stats`를 덮어쓴다. **기록 전부를 더해서 덮어쓰는 방식이라, 일부만 넘기면 스탯이 줄어든 채 저장된다** — `refreshLogs()`가 전부 받았을 때 돌려주는 목록만 넘긴다(Critical Rules #7). 책을 삭제해도 `reading_logs`의 `genre` 컬럼이 남아있어 스탯이 보존된다.
 
-`refreshStats()`는 페이지 기록(`handleStatChange`) 시에만 호출된다. EXP·골드는 `users` 테이블에 누적 저장되므로 삭제와 무관하다.
+`saveStats()`는 페이지 기록(`handleStatChange`) 시에만 호출된다. 기록을 전부 받지 못했으면(`refreshLogs()`가 `null`) 건너뛰고 다음 기록 때 다시 계산한다. EXP·골드는 `users` 테이블에 누적 저장되므로 삭제와 무관하다.
 
 ### AppShell 콜백 구조
 
 탭 컴포넌트에서 game economy를 바꿀 때는 반드시 AppShell 콜백을 사용한다:
 
-- `handleStatChange(expDelta, goldDelta, streakDelta?)` — 페이지 기록 시 호출. EXP/골드/레벨/스트릭 갱신 + `refreshStats()` + `refreshLogs()` + 칭호 해금 체크를 순차 실행.
+- `handleStatChange(expDelta, goldDelta, streakDelta?)` — 페이지 기록 시 호출. EXP/골드/레벨/스트릭 갱신 + `syncLogsAndStats()`(`refreshLogs()`로 기록 전부를 한 번 받아 화면에 반영 → 그 목록으로 `saveStats()`) + 칭호 해금 체크를 순차 실행. `syncLogsAndStats`는 `createSerialQueue`(`src/lib/serial-queue.ts`)로 **한 번에 하나씩** 돈다 — 연달아 기록해 두 처리가 겹치면 먼저 시작해 늦게 끝난 쪽(새 기록이 빠진 합계)이 스탯을 덮어쓸 수 있다. 줄을 세운 대신 요청 하나가 영영 안 끝나면 뒤가 다 막히므로, 조회·저장 요청마다 30초 시간 제한(`withTimeout`, `REQUEST_TIMEOUT_MS`)을 건다.
 - `handleEquipmentPurchase(slot, tier, price)` — 골드 차감 + 장비 장착을 동시에 처리.
 - `handleTitleChange(titleId)` — 칭호 선택 즉시 반영.
 - `onBooksChange` → `refreshBooks()` — books 테이블 변경 후 목록 재조회.
@@ -140,7 +141,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 `StatsTab`(Recharts)·`NotesTab`(d3-force)·`RecordTab`은 AppShell에서 `next/dynamic`으로 나중에 불러온다 — 첫 화면 JS(gzip)가 331→220KiB로 줄었다. 첫 화면이 뜨고 2초 뒤 미리 받아 두어 탭 전환은 기다리지 않는다. 새 무거운 라이브러리를 쓰는 탭도 같은 방식으로 넣을 것.
 
-대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다. AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
+대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다(기록은 `loadAllLogs`로 끝까지 — Critical Rules #7). AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
 
 탭별 컴포넌트 (`src/components/tabs/`):
 

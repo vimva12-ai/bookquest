@@ -12,7 +12,8 @@ import { getClaimsSafe } from "@/lib/supabase/claims";
 import { AppShell } from "@/components/AppShell";
 import { todayInTimeZone, toLocalDateStr } from "@/lib/date";
 import { WIDGET_CONNECT_PARAM } from "@/lib/android-app";
-import type { Book, CharacterData, ReadingLog } from "@/types/database";
+import { loadFirstScreenLogs } from "@/lib/reading/load-logs";
+import type { Book, CharacterData } from "@/types/database";
 
 // ⏱ 단계별 시간 기록 — 운영 로그(wrangler tail / 대시보드 Observability)에 "[perf /]" 한 줄로 남는다.
 //   사용자 정보·책 내용은 남기지 않고 시간(ms)·개수·크기(KB)만 남긴다. 필요 없어지면 timed()와 console.log를 지우면 된다.
@@ -51,7 +52,7 @@ export default async function HomePage({
     { data: equipmentRow },
     { data: titles },
     { data: books },
-    { data: readingLogs },
+    { logs: readingLogs, complete: logsComplete },
   ] = await Promise.all([
     timed(queryMs, "users", supabase.from("users").select("*").eq("id", userId).single()),
     timed(queryMs, "stats", supabase.from("user_stats").select("*").eq("user_id", userId).single()),
@@ -66,8 +67,10 @@ export default async function HomePage({
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
     ),
-    // 독서 기록 (퀘스트 진행도 계산용)
-    timed(queryMs, "logs", supabase.from("reading_logs").select("*").eq("user_id", userId)),
+    // 독서 기록 (퀘스트 진행도 계산용) — 요청 1번으로 최근 것부터 받는다.
+    // Supabase는 한 번에 돌려주는 줄 수에 한도(기본 1000줄)가 있어서, 넘으면 최근 것만 오고 logsComplete가 false가 된다.
+    // 그때는 화면이 뜬 뒤 AppShell이 나머지를 이어서 받는다 — 여기서 끝까지 받으면 첫 화면의 조회 횟수가 늘어난다.
+    timed(queryMs, "logs", loadFirstScreenLogs(supabase, userId)),
   ]);
   const queriesMs = Date.now() - queriesStartedAt;
 
@@ -138,10 +141,11 @@ export default async function HomePage({
         insertsMs,
         dataMs: Date.now() - startedAt,
         books: books?.length ?? 0,
-        logs: readingLogs?.length ?? 0,
+        logs: readingLogs.length,
+        logsComplete, // false면 한도를 넘었거나 조회 실패 — 브라우저가 이어서 받는다
         // UTF-8 바이트 기준 (한글은 글자당 3바이트라 문자열 길이로 재면 작게 나온다)
         booksKB: Math.round(utf8Bytes(books ?? []) / 1024),
-        logsKB: Math.round(utf8Bytes(readingLogs ?? []) / 1024),
+        logsKB: Math.round(utf8Bytes(readingLogs) / 1024),
       })
   );
 
@@ -156,7 +160,8 @@ export default async function HomePage({
     <AppShell
       initialCharacter={characterData}
       initialBooks={(books as Book[]) || []}
-      initialLogs={(readingLogs as ReadingLog[]) || []}
+      initialLogs={readingLogs}
+      initialLogsComplete={logsComplete}
       userId={userId}
       openWidgetConnect={(await searchParams)[WIDGET_CONNECT_PARAM] !== undefined}
       serverToday={todayInTimeZone() ?? toLocalDateStr()}

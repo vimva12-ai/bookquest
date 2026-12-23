@@ -14,6 +14,7 @@ import {
   getPeriodView, inRange, RESET_LABEL, type DateGroup, type DateRange, type Period,
 } from "@/lib/reading/periods";
 import { analyzeReading } from "@/lib/reading/insights";
+import { loadAllLogs } from "@/lib/reading/load-logs";
 import { HabitCard, BookPicksCard } from "@/components/tabs/ReadingInsights";
 
 // 차트·잔디 색은 globals.css의 CSS 변수(--chart-*, --streak-*)로 관리한다.
@@ -210,6 +211,9 @@ export function StatsTab({ userId, streak }: Props) {
   const [books, setBooks] = useState<Book[]>([]);
   const [logs, setLogs] = useState<ReadingLog[]>([]);
   const [loading, setLoading] = useState(true);
+  // 독서 기록을 전부 받지 못했거나 책 목록 조회가 실패했을 때 true — "0쪽"·"0권" 같은 틀린 통계를 보여 주지 않고 다시 시도하게 한다
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadCount, setReloadCount] = useState(0); // "다시 시도"를 누르면 올라가서 다시 불러온다
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const [period, setPeriod] = useState<Period>("daily");
   // 0 = 오늘이 포함된 기간, 1 = 바로 이전 기간 …
@@ -221,19 +225,26 @@ export function StatsTab({ userId, streak }: Props) {
   const [genreScope, setGenreScope] = useState<"all" | "period">("all");
 
   useEffect(() => {
+    let cancelled = false; // 이 조회보다 나중에 시작한 조회가 있으면(다시 시도 등) 이 결과는 버린다
     async function load() {
-      const [{ data: booksData }, { data: logsData }] = await Promise.all([
+      const [{ data: booksData, error: booksError }, allLogs] = await Promise.all([
         supabase.from("books").select("*").eq("user_id", userId),
-        supabase.from("reading_logs").select("*").eq("user_id", userId),
+        // Supabase 응답 한도(기본 1000줄)를 넘어도 끝까지 받는다 — 일부만 받으면 총 페이지·차트가 실제보다 적게 나온다
+        loadAllLogs(supabase, userId),
       ]);
+      if (cancelled) return;
       setBooks((booksData as Book[]) || []);
-      setLogs((logsData as ReadingLog[]) || []);
+      setLogs(allLogs ?? []);
+      setLoadFailed(allLogs === null || Boolean(booksError));
       setLoading(false);
     }
     load();
+    return () => {
+      cancelled = true;
+    };
   // supabase 인스턴스는 싱글턴이라 deps에서 제외해도 안전
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+  }, [userId, reloadCount]);
 
   // 독서 습관 분석 (규칙 기반, 기록이 바뀔 때만 다시 계산)
   const insights = useMemo(() => analyzeReading(logs, books, streak), [logs, books, streak]);
@@ -242,6 +253,23 @@ export function StatsTab({ userId, streak }: Props) {
     return (
       <div className="flex items-center justify-center py-20 text-gray-400">
         <p className="text-sm">통계 불러오는 중...</p>
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 py-20 text-gray-500 dark:text-gray-400">
+        <p className="text-sm">통계를 불러오지 못했어요</p>
+        <button
+          onClick={() => {
+            setLoading(true);
+            setReloadCount((n) => n + 1);
+          }}
+          className="px-4 py-2 rounded-xl bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white text-sm font-medium transition-colors"
+        >
+          다시 시도
+        </button>
       </div>
     );
   }

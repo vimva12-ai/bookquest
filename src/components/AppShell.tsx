@@ -1,7 +1,7 @@
 // 이 파일이 하는 일: 전체 앱 UI 셸 — 헤더, 탭, 상태 관리, 게임 로직 연결
 "use client";
 
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import { Header } from "@/components/ui/Header";
 import { BottomNav, type TabId } from "@/components/ui/BottomNav";
@@ -15,7 +15,10 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { getLevelFromExp } from "@/lib/game/exp";
 import { toLocalDateStr } from "@/lib/date";
 import { useToday } from "@/components/record/useToday";
-import { PAGES_PER_STAT } from "@/lib/game/stats";
+import { statsFromLogs } from "@/lib/game/stats";
+import { loadAllBookNotes, loadAllLogs } from "@/lib/reading/load-logs";
+import { createSerialQueue } from "@/lib/serial-queue";
+import { withTimeout } from "@/lib/supabase/fetch-all";
 import {
   buildTitleContext,
   getNewlyUnlockedTitles,
@@ -53,6 +56,8 @@ interface Props {
   initialCharacter: CharacterData;
   initialBooks: Book[];
   initialLogs: ReadingLog[];
+  /** false면 initialLogs가 전부가 아니다 (Supabase 응답 한도를 넘었거나 조회 실패) → 화면이 뜬 뒤 나머지를 이어서 받는다 */
+  initialLogsComplete?: boolean;
   userId: string;
   /** 안드로이드 위젯이 /?widget-connect=1 로 앱을 열었을 때 true */
   openWidgetConnect?: boolean;
@@ -64,6 +69,7 @@ export function AppShell({
   initialCharacter,
   initialBooks,
   initialLogs,
+  initialLogsComplete = true,
   userId,
   openWidgetConnect = false,
   serverToday,
@@ -75,6 +81,8 @@ export function AppShell({
   const [character, setCharacter] = useState(initialCharacter);
   const [books, setBooks] = useState(initialBooks);
   const [logs, setLogs] = useState(initialLogs);
+  // logs가 이 사용자의 기록 "전부"인지. 첫 화면에는 최근 것만 왔을 수 있다 (Supabase 응답 한도 — CLAUDE.md Critical Rules #7)
+  const [logsComplete, setLogsComplete] = useState(initialLogsComplete);
   const [notes, setNotes] = useState<ReadingNote[]>([]);
   const [forgottenBooks, setForgottenBooks] = useState<Book[]>([]);
   const [widgetConnectOpen, setWidgetConnectOpen] = useState(openWidgetConnect);
@@ -90,8 +98,13 @@ export function AppShell({
     return () => clearTimeout(timer);
   }, []);
 
-  // 7일 이상 읽지 않은 책 체크 (하루 1회)
+  // 7일 이상 읽지 않은 책 체크 (하루 1회).
+  // 기록을 전부 받은 뒤에 한 번만 판단한다 — 일부만 가지고 판단하면 최근에 읽은 책을 "잊은 책"으로 잘못 띄울 수 있다
+  const reminderCheckedRef = useRef(false);
   useEffect(() => {
+    if (!logsComplete || reminderCheckedRef.current) return;
+    reminderCheckedRef.current = true;
+
     const today = toLocalDateStr();
     const lastShown = localStorage.getItem("bq-reminder-date");
     if (lastShown === today) return;
@@ -114,9 +127,9 @@ export function AppShell({
       setForgottenBooks(forgotten);
       localStorage.setItem("bq-reminder-date", today);
     }
-  // 마운트 시 1회만 실행
+  // 기록을 전부 받은 시점(보통 마운트 직후)에 1회만 실행
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [logsComplete]);
 
   // 책 목록 새로고침
   const refreshBooks = useCallback(async () => {
@@ -128,50 +141,87 @@ export function AppShell({
     if (data) setBooks(data as Book[]);
   }, [supabase, userId]);
 
-  // 독서 기록 새로고침 (퀘스트 진행도 갱신용)
-  const refreshLogs = useCallback(async () => {
-    const { data } = await supabase
-      .from("reading_logs")
-      .select("*")
-      .eq("user_id", userId);
-    if (data) setLogs(data as ReadingLog[]);
+  // 독서 기록 새로고침 (퀘스트 진행도 갱신용) — Supabase 응답 한도(기본 1000줄)를 넘어도 끝까지 받는다.
+  // 전부 받았을 때만 화면에 반영하고 그 목록을 돌려준다. 전부 받지 못했으면 null (화면은 그대로 둔다)
+  const logsRequestRef = useRef(0); // 조회를 시작한 순서
+  const logsAppliedRef = useRef(0); // 화면에 반영한 조회의 순서
+  const refreshLogs = useCallback(async (): Promise<ReadingLog[] | null> => {
+    const request = ++logsRequestRef.current;
+    const all = await loadAllLogs(supabase, userId);
+    // 더 늦게 시작한 조회가 이미 화면에 반영됐으면, 늦게 끝난 옛 결과로 덮어쓰지 않는다
+    if (all && request > logsAppliedRef.current) {
+      logsAppliedRef.current = request;
+      setLogs(all);
+      setLogsComplete(true);
+    }
+    return all;
   }, [supabase, userId]);
 
-  // 메모 새로고침 (퀘스트 연동용) — 책 메모만 집계. 외부 메모는 퀘스트·EXP에 반영하지 않음
+  // 첫 화면에 온 기록이 전부가 아니면(한도를 넘어 최근 것만 왔거나 조회 실패) 나머지를 이어서 받는다.
+  // 그것도 실패하면 앱으로 돌아오거나 인터넷이 다시 연결될 때 다시 시도한다 (전부 받으면 더 시도하지 않는다)
+  useEffect(() => {
+    if (logsComplete) return;
+    refreshLogs();
+    const retry = () => {
+      if (document.visibilityState === "visible") refreshLogs();
+    };
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", retry);
+    return () => {
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", retry);
+    };
+  }, [logsComplete, refreshLogs]);
+
+  // 메모 새로고침 (퀘스트 연동용) — 책 메모만 집계. 외부 메모는 퀘스트·EXP에 반영하지 않음.
+  // 응답 한도(기본 1000줄)를 넘어도 끝까지 받는다. 전부 받지 못했으면 화면은 그대로 둔다
+  const notesRequestRef = useRef(0); // 조회를 시작한 순서
+  const notesAppliedRef = useRef(0); // 화면에 반영한 조회의 순서
   const refreshNotes = useCallback(async () => {
-    const { data } = await supabase
-      .from("reading_notes")
-      .select("*")
-      .eq("user_id", userId)
-      .eq("source", "book");
-    if (data) setNotes(data as ReadingNote[]);
+    const request = ++notesRequestRef.current;
+    const all = await loadAllBookNotes(supabase, userId);
+    // 더 늦게 시작한 조회가 이미 화면에 반영됐으면, 늦게 끝난 옛 결과로 덮어쓰지 않는다
+    if (all && request > notesAppliedRef.current) {
+      notesAppliedRef.current = request;
+      setNotes(all);
+    }
   }, [supabase, userId]);
 
   // 초기 메모 로드
   useEffect(() => { refreshNotes(); }, [refreshNotes]);
 
-  // 스탯 재조회 (reading_logs 집계)
-  const refreshStats = useCallback(async () => {
-    const { data: logs } = await supabase
-      .from("reading_logs")
-      .select("pages_read, genre")
-      .eq("user_id", userId);
-    if (!logs) return;
-
-    const genrePages: Record<string, number> = { wisdom: 0, empathy: 0, insight: 0, creation: 0 };
-    for (const log of logs) {
-      const genre = log.genre as string | null;
-      if (genre && genre in genrePages) genrePages[genre] += log.pages_read;
+  // 스탯 다시 계산해 저장 (reading_logs를 장르별로 더한다).
+  // ⚠️ 반드시 "전부 받은" 기록(refreshLogs가 돌려준 목록)만 넘길 것 — 일부만으로 계산하면 스탯이 줄어든 채 저장된다
+  const saveStats = useCallback(async (allLogs: ReadingLog[]) => {
+    const newStats = statsFromLogs(allLogs);
+    // 시간 제한을 둔다 — 응답이 오지 않는 저장 하나가 차례를 기다리는 다음 기록 처리를 계속 막지 않게
+    let saved = false;
+    try {
+      const { error } = await withTimeout(
+        async (signal) => await supabase.from("user_stats").update(newStats).eq("user_id", userId).abortSignal(signal)
+      );
+      saved = !error;
+    } catch {
+      // 시간 초과 — 저장됐는지 알 수 없다
     }
-    const newStats = {
-      wisdom:   Math.floor(genrePages.wisdom   / PAGES_PER_STAT),
-      empathy:  Math.floor(genrePages.empathy  / PAGES_PER_STAT),
-      insight:  Math.floor(genrePages.insight  / PAGES_PER_STAT),
-      creation: Math.floor(genrePages.creation / PAGES_PER_STAT),
-    };
-    await supabase.from("user_stats").update(newStats).eq("user_id", userId);
+    // 저장을 확인하지 못했으면 화면도 바꾸지 않는다 (화면과 DB가 어긋나지 않게). 다음에 기록할 때 다시 계산된다
+    if (!saved) return;
     setCharacter((prev) => ({ ...prev, stats: { ...prev.stats, ...newStats } }));
   }, [supabase, userId]);
+
+  // 기록 직후 처리(기록 전부 다시 받기 → 스탯 저장)는 한 번에 하나씩 차례로 한다.
+  // 연달아 기록하면 두 처리가 겹쳐서, 먼저 시작해 늦게 끝난 쪽(새 기록이 빠진 합계)이 스탯을 덮어쓸 수 있기 때문이다
+  const [inOrder] = useState(createSerialQueue);
+  const syncLogsAndStats = useCallback(
+    () =>
+      inOrder(async () => {
+        // 기록을 한 번만 전부 받아 화면(퀘스트)과 스탯 계산에 같이 쓴다.
+        // 전부 받지 못했으면(null) 스탯은 건드리지 않는다 — 다음에 기록할 때 다시 계산된다
+        const allLogs = await refreshLogs();
+        if (allLogs) await saveStats(allLogs);
+      }),
+    [inOrder, refreshLogs, saveStats]
+  );
 
   // 칭호 자동 해금 체크
   const checkAndUnlockTitles = useCallback(
@@ -222,8 +272,7 @@ export function AppShell({
         .update({ exp: newExp, gold: newGold, level: newLevel, streak: newStreak, last_read_date: today })
         .eq("id", userId);
 
-      await refreshStats();
-      await refreshLogs();
+      await syncLogsAndStats();
 
       // 칭호 체크
       const completedBooks = books.filter((b) => b.status === "complete").length;
@@ -234,7 +283,7 @@ export function AppShell({
         genresRead
       );
     },
-    [character, supabase, userId, refreshStats, refreshLogs, books, checkAndUnlockTitles]
+    [character, supabase, userId, syncLogsAndStats, books, checkAndUnlockTitles]
   );
 
   // 칭호 선택
