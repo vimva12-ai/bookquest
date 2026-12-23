@@ -29,6 +29,7 @@ cd android && ./gradlew assembleRelease  # 안드로이드 APK (JDK 21, ~/Librar
 5. **`src/middleware.ts`를 `proxy.ts`로 바꾸지 말 것** (Next 16의 deprecation 경고·`AGENTS.md`의 "Heed deprecation notices"가 있어도) → `proxy.ts`는 Node.js 런타임 고정이고, `@opennextjs/cloudflare`는 Node.js 미들웨어를 "experimental, not officially maintained"로 취급한다. Edge 런타임 `middleware.ts`가 OpenNext 공식 지원 경로다. OpenNext가 Node.js 미들웨어를 정식 지원할 때까지 유지.
 6. **Cloudflare Pages로 되돌리지 말 것** (`wrangler.jsonc`에 `pages_build_output_dir`를 넣거나 `wrangler pages ...` 명령으로 바꾸지 말 것) → Pages Git 빌드는 배포 단계에서 자기 쪽 wrangler 3.x로 `_worker.js`를 다시 묶는데, 그 Node 폴리필이 Next 16과 맞지 않아 운영이 500으로 죽었다 (2026-12-15). 배포 섹션 참고.
 7. **`reading_logs`·`reading_notes`를 "전부" 가져와 더하거나 세는 곳에서 `.select()` 한 번으로 끝내지 말 것** → `src/lib/reading/load-logs.ts`의 `loadAllLogs`·`loadAllBookNotes`(원리는 `src/lib/supabase/fetch-all.ts`의 `fetchAllById`)를 쓴다. Supabase(PostgREST)는 한 번에 돌려주는 줄 수에 한도가 있고(대시보드 "Max rows", 기본 1000줄) **넘으면 오류 없이 일부만 온다** — 그대로 더하면 스탯이 줄어든 채 `user_stats`에 저장되고 퀘스트 진행도가 틀어진다. 이 함수들은 응답마다 전체 줄 수(`count: "exact"`)를 받아 다 받았는지 확인하고, 덜 받았으면 마지막 `id` 다음부터 이어 받는다. **전부 받지 못하면 `null`을 돌려주므로, `null`일 때는 합계를 저장하지 말 것.**
+8. **연속 독서 일수를 `users.streak`(= `character.profile.streak`)에서 읽어 화면·칭호·업적에 쓰지 말 것, 저장값에 `+1` 하지 말 것** → `src/lib/reading/streak.ts`의 `readingStreak(logs, today)`(`current` = 지금 이어지는 날 수, `longest` = 가장 길게 이어 읽은 날 수)로 `reading_logs.date`에서 직접 센다. 예전에는 "오늘 첫 기록이면 저장값 +1"만 하고 하루를 건너뛰어도 되돌리지 않아서, 그 숫자가 연속 일수가 아니라 **기록한 날 수의 누적**이었다(운영에서 "연속 159일"인데 최근 7일 중 3일만 읽음, 2026-12-23). `users.streak`·`last_read_date`는 페이지를 기록할 때 `AppShell.saveStreak`가 "마지막으로 읽은 날 + 그날까지 이어진 날 수"로 다시 세어 저장하는 값이라, 그 뒤로 쉬어도 줄지 않는다 — 다른 곳(커넥터·위젯 등)에서 읽을 때는 `last_read_date`가 어제보다 앞이면 0으로 봐야 한다.
 
 ## 프리뷰 정책
 
@@ -82,7 +83,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 | 테이블 | 역할 |
 |--------|------|
-| `users` | 프로필, EXP, 골드, 레벨, 스트릭. `journal_ai BOOL`(기본 true) — 일기 본문을 AI에 보낼지(계정 설정) |
+| `users` | 프로필, EXP, 골드, 레벨. `streak`·`last_read_date` — 마지막으로 읽은 날과 그날까지 이어진 연속 일수(기록할 때 다시 세어 저장. 화면은 이 값을 쓰지 않는다 → Critical Rules #8). `journal_ai BOOL`(기본 true) — 일기 본문을 AI에 보낼지(계정 설정) |
 | `user_stats` | 4종 스탯 (wisdom/empathy/insight/creation) |
 | `books` | 책 목록. `target_date DATE` — 완독 목표일 (nullable) |
 | `reading_logs` | 페이지 기록. `genre` 컬럼 포함 — 책 삭제 후에도 스탯 보존 목적. `book_id`는 `ON DELETE SET NULL` |
@@ -116,8 +117,8 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 |------|------|
 | `exp.ts` | 레벨 커브 공식(`30 * level^1.4`), EXP→레벨 변환. 보상 상수: `EXP_PER_PAGE=1`, `EXP_BONUS_COMPLETE=50`, `GOLD_PER_PAGE=1`, `GOLD_BONUS_COMPLETE=30`, `GOLD_BONUS_FAST_COMPLETE=50` |
 | `stats.ts` | 장르↔스탯 매핑(`GENRE_INFO`), 장비 7등급 상수(`EQUIPMENT_TIERS`), 부위 6종(`EQUIPMENT_SLOTS`). `PAGES_PER_STAT=50` (50p당 스탯 +1) |
-| `titles.ts` | 칭호 정의. `buildTitleContext()` → `getNewlyUnlockedTitles()`로 신규 해금 확인 |
-| `achievements.ts` | 27개 업적 정의. `AchievementStats` 인터페이스로 진행도 계산. **`memoCount`는 현재 항상 0** — `MemoModal`(메모 CRUD)은 완전히 구현됐으나 AppShell의 `achievementStats` 계산에서 `reading_notes`를 집계하지 않아 메모 관련 업적(예: `memo_10`)은 달성 불가 상태. |
+| `titles.ts` | 칭호 정의. `buildTitleContext()` → `getNewlyUnlockedTitles()`로 신규 해금 확인. "30일 연속 독서"(`iron_will`)는 `buildTitleContext`의 마지막 인자 `bestStreak`(가장 길게 이어 읽은 날 수)로 본다 — 프로필의 `streak`는 쓰지 않는다 |
+| `achievements.ts` | 27개 업적 정의. `AchievementStats` 인터페이스로 진행도 계산 (DB 저장 없음 — 매번 다시 계산, 보상 문구는 표시만). 연속 독서 업적(7·14·30·100일)과 "3일 연속 접속"의 `streak`·`loginStreak`에는 **가장 길게 이어 읽은 날 수**가 들어온다 — 지금 연속 일수를 넣으면 하루 쉬는 순간 달성한 업적이 사라진다(접속 기록은 따로 없어 같은 값을 쓴다). **`memoCount`는 현재 항상 0** — `MemoModal`(메모 CRUD)은 완전히 구현됐으나 AppShell의 `achievementStats` 계산에서 `reading_notes`를 집계하지 않아 메모 관련 업적(예: `memo_10`)은 달성 불가 상태. |
 | `quests.ts` | 날짜 시드 기반 의사난수로 일/주/월 퀘스트 3개씩 생성. 같은 기간에는 퀘스트를 고르는 시드가 같다. 주간 시드는 그 주 월요일 날짜(`src/lib/date.ts`의 `weekStartOf`)라서 **월요일에만** 바뀐다 — 주간 진행도를 세는 기간(월~일)과 같은 기준이다. **"특정 책" 퀘스트(일일 "N쪽까지 읽기"·주간 "N쪽 더 읽기"·월간 "완독하기")는 기간이 시작할 때의 상태로 만든다**: 후보는 읽는 중인 책 + 그 기간에 완독한 책 가운데 기간 시작 전에 서재에 넣은 책(id 순)이고, 목표는 `generateQuests`에 넘긴 `logs`로 기간이 시작할 때 읽은 쪽을 되짚어 계산한다 → 기간 도중에 기록하거나, 기록으로 다 읽거나, 새 책을 넣어도 책·목표가 그대로다. 달라질 수 있는 경우: 후보인 책을 지울 때, 전체 쪽수를 고칠 때, 상태만 바꿀 때(찜↔읽는 중↔완독 — 언제 바꿨는지 기록이 없다. 수정 화면에서 상태만 완독으로 바꿔 읽은 쪽수가 전체 쪽수보다 적은 책은 쪽수 퀘스트 후보에서 빠진다), 기록이 빠졌을 때. 후보를 가릴 때 책을 넣은 날·다 읽은 날은 `localDateOfInstant`가 아니라 항상 한국 날짜(`todayInTimeZone(DEFAULT_TIME_ZONE, …)`)로 바꾼다 — 해외 시간대 기기에서도 서버와 같은 책이 뽑혀야 첫 화면이 어긋나지 않는다. 후보가 없으면 그 자리에 다른 퀘스트가 들어간다. 진행도는 퀘스트의 `bookId`로 센다(제목으로 세면 같은 제목의 책·제목 속 큰따옴표에서 틀린다). "N일 연속 독서"(주간 7일·월간 15일)는 프로필 스트릭이 아니라 **그 기간 안에서 가장 길게 이어 읽은 날 수**(`longestRunInRange`)로 센다 — 스트릭을 쓰면 월요일·1일에 바로 달성된다. 셔플은 시드 기반 Fisher–Yates — **`sort(() => r() - 0.5)` 금지**(정렬 결과가 JS 엔진마다 달라 서버(Node/workerd)와 브라우저(Chrome/Safari)의 퀘스트가 어긋나고 하이드레이션 오류가 난다). **DB 저장 없음 — 클라이언트에서 실시간 계산**. 실제 읽기 통계가 없을 때 `DEFAULT_USER_READING_STATS` 상수를 폴백으로 사용. 메모 퀘스트는 **책 메모만** 집계한다 (`AppShell.refreshNotes`가 `source = 'book'`으로 필터, 외부 메모는 퀘스트·EXP 미반영). |
 
 ### 스탯 계산 방식
@@ -126,11 +127,19 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 `saveStats()`는 페이지 기록(`handleStatChange`) 시에만 호출된다. 기록을 전부 받지 못했으면(`refreshLogs()`가 `null`) 건너뛰고 다음 기록 때 다시 계산한다. EXP·골드는 `users` 테이블에 누적 저장되므로 삭제와 무관하다.
 
+### 연속 독서 일수 계산 방식
+
+`src/lib/reading/streak.ts`가 `reading_logs.date`로 센다. "읽은 날"은 그날 기록한 쪽수의 합이 1 이상인 날이다 — 통계 탭의 잔디·독서 습관 분석(`analyzeReading`, 최장 기록은 같은 `longestStreak`를 쓴다)과 같은 기준. 날짜는 글자로만 계산해서(`daysBetween`) 기기 시간대와 무관하다.
+- **지금 연속 일수**(`current`): 마지막으로 읽은 날이 오늘이나 어제면 그날부터 거꾸로 이어진 날 수, 그저께 이전이면 0. 오늘 아직 안 읽었어도 어제까지 이어졌으면 그대로 보인다(오늘 읽으면 +1). 통계 탭의 "🔥 연속 독서"와 독서 습관 문구가 이 값이다 — `StatsTab`이 자기가 받은 기록과 `today` prop으로 센다.
+- **최장 연속 일수**(`longest`): 업적·칭호 판단에 쓴다 (`AppShell`의 `bestStreak`). 기록을 일부만 받은 동안(`logsComplete = false`)에는 실제보다 적게 나올 수 있어서, 업적 탭은 `needsAllLogs` 업적(연속 독서 5개)을 미달성으로 단정하지 않고 "불러오는 중"으로 보여 준다(일부만으로 이미 달성이면 달성은 확실하므로 그대로 표시). 칭호(`iron_will`)는 한 번 주면 DB에 남으므로 `handleStatChange`가 **전부 받은 기록**으로만 판단한다 — 못 받았으면 그 기록 때는 건너뛰고 다음 기록 때 다시 본다.
+- **저장**: `AppShell.saveStreak(allLogs)`가 `latestRun`으로 "마지막으로 읽은 날 + 그날까지 이어진 날 수"를 `users.last_read_date`·`users.streak`에 쓴다. `saveStats`와 같이 `syncLogsAndStats` 안에서, 기록을 전부 받았을 때만 돈다. 앱 화면은 이 저장값을 읽지 않는다.
+- 알려진 한계: 기록의 날짜는 기록한 순간 그 기기의 날짜다. 시간이 빠른 나라로 옮겨 날짜 하나를 건너뛰면(예: LA 22일에 기록 → 서울 도착하니 24일) 끊긴 것으로 센다. 반대로 옮겨 같은 날짜가 두 번 오면 그날은 하루로 센다.
+
 ### AppShell 콜백 구조
 
 탭 컴포넌트에서 game economy를 바꿀 때는 반드시 AppShell 콜백을 사용한다:
 
-- `handleStatChange(expDelta, goldDelta, streakDelta?)` — 페이지 기록 시 호출. EXP/골드/레벨/스트릭 갱신 + `syncLogsAndStats()`(`refreshLogs()`로 기록 전부를 한 번 받아 화면에 반영 → 그 목록으로 `saveStats()`) + 칭호 해금 체크를 순차 실행. `syncLogsAndStats`는 `createSerialQueue`(`src/lib/serial-queue.ts`)로 **한 번에 하나씩** 돈다 — 연달아 기록해 두 처리가 겹치면 먼저 시작해 늦게 끝난 쪽(새 기록이 빠진 합계)이 스탯을 덮어쓸 수 있다. 줄을 세운 대신 요청 하나가 영영 안 끝나면 뒤가 다 막히므로, 조회·저장 요청마다 30초 시간 제한(`withTimeout`, `REQUEST_TIMEOUT_MS`)을 건다.
+- `handleStatChange(expDelta, goldDelta)` — 페이지 기록 시 호출. EXP/골드/레벨 갱신 + `syncLogsAndStats()`(`refreshLogs()`로 기록 전부를 한 번 받아 화면에 반영 → 그 목록으로 `saveStats()`·`saveStreak()`를 동시에) + 칭호 해금 체크를 순차 실행. 연속 독서는 탭이 `+1`을 넘기지 않는다 — 다시 받은 기록의 날짜로 처음부터 센다(Critical Rules #8). `syncLogsAndStats`는 `createSerialQueue`(`src/lib/serial-queue.ts`)로 **한 번에 하나씩** 돈다 — 연달아 기록해 두 처리가 겹치면 먼저 시작해 늦게 끝난 쪽(새 기록이 빠진 합계)이 스탯을 덮어쓸 수 있다. 줄을 세운 대신 요청 하나가 영영 안 끝나면 뒤가 다 막히므로, 조회·저장 요청마다 30초 시간 제한(`withTimeout`, `REQUEST_TIMEOUT_MS`)을 건다.
 - `handleEquipmentPurchase(slot, tier, price)` — 골드 차감 + 장비 장착을 동시에 처리.
 - `handleTitleChange(titleId)` — 칭호 선택 즉시 반영.
 - `onBooksChange` → `refreshBooks()` — books 테이블 변경 후 목록 재조회.
@@ -141,7 +150,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 
 `StatsTab`(Recharts)·`NotesTab`(d3-force)·`RecordTab`은 AppShell에서 `next/dynamic`으로 나중에 불러온다 — 첫 화면 JS(gzip)가 331→220KiB로 줄었다. 첫 화면이 뜨고 2초 뒤 미리 받아 두어 탭 전환은 기다리지 않는다. 새 무거운 라이브러리를 쓰는 탭도 같은 방식으로 넣을 것.
 
-대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `streak`만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다(기록은 `loadAllLogs`로 끝까지 — Critical Rules #7). AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
+대부분의 탭은 AppShell이 내려주는 props만 사용한다. **예외: `StatsTab`은 독립적으로 Supabase를 직접 조회한다** — `userId`, `today`(AppShell의 `useToday` 값 — 연속 독서를 세는 기준)만 props로 받고, `books`·`reading_logs`는 마운트 시 직접 fetch한다(기록은 `loadAllLogs`로 끝까지 — Critical Rules #7). AppShell의 `books`/`logs` state 변경이 StatsTab에 자동으로 반영되지 않으므로, 통계 탭에서 최신 데이터가 필요하면 탭 재진입(언마운트→마운트)이 필요하다.
 
 탭별 컴포넌트 (`src/components/tabs/`):
 
@@ -210,7 +219,7 @@ Google 로그인 → signInWithOAuth({ provider: "google" })
 - **`QuestPanel.tsx`** — 서재 탭 상단에 삽입. AppShell에서 `useMemo`로 계산한 `quests` prop을 받는다. DB 저장 없음. 퀘스트를 카드 대신 한 패널 안의 목록 줄로 보여 주고(첫 화면에 책이 더 보이게), 헤더에 "오늘의 퀘스트 0/3"을 늘 표시한다(접어도 보임).
 - **`CharacterTab.tsx`** — 레벨/EXP/스탯/장비/칭호 표시. `PixelCharacter` + `EquipmentIcon` 사용.
 - **`ShopTab.tsx`** — 장비 구매. 슬롯 탭 전환 시 `previewTier` state가 리셋되며, 등급 행 클릭 시 미리보기 캐릭터에 즉시 반영. 구매 버튼만 `e.stopPropagation()`으로 미리보기 클릭과 분리.
-- **`AchievementsTab.tsx`** — 27개 업적 카드. `AchievementStats`를 prop으로 받으며 DB 조회 없음.
+- **`AchievementsTab.tsx`** — 27개 업적 카드. `AchievementStats`와 `logsComplete`(독서 기록을 전부 받았는지 — 연속 독서 업적 표시용)를 prop으로 받으며 DB 조회 없음.
 - **`StatsTab.tsx`** — 위에서부터 요약 지표 4칸(연속 독서/완독/총 페이지/평균 완독) → 독서량 → 나의 독서 습관 → 장르 분포 → 추천 도서 → 스트릭 캘린더 → 월별 완독 목록.
   - **기간 이동·비교** (`src/lib/reading/periods.ts`의 `getPeriodView(period, offset)`): `offset` 0이 오늘이 포함된 기간이고, ‹ › 버튼으로 이전/다음 날·주·달·해로 옮긴다. 첫 기록보다 앞으로는 못 가고 미래로도 못 간다. 탭을 바꾸면 `offset`은 0으로 돌아간다. 헤드라인은 일간이면 그날 vs 전날, 나머지는 기간 합계 vs 이전 기간이다. **진행 중인 기간은 이전 기간의 "같은 기간"과 비교**하고(예: 이번 주 월~오늘 vs 지난 주 월~같은 요일) 이전 기간 전체 합계는 참고로 따로 보여 준다. 헤드라인 아래 세부 지표 4칸: 일간은 읽은 책/완독/7일 평균/7일 중 읽은 날, 나머지는 읽은 날/하루 평균(지난 일수 기준)/읽은 책/완독. 날짜 범위는 로컬 `YYYY-MM-DD` 문자열이라 문자열 비교(`inRange`)로 판단한다.
   - **독서량 차트**: 일간(기준일까지 7일)/주간(월~일)/월간(주차, 29일 이후는 5주차)/연간(12개월). 막대는 한 가지 색(`--chart-bar`)이고 책별 색 구분은 없다. 막대를 누르면 그 막대만 진하게 표시되고, 아래 "책별 독서량" 목록이 그 기간 것으로 바뀐다. 다시 누르거나 "전체 보기"를 누르면 기간 전체로 돌아간다. 목록은 항상 **읽은 페이지가 많은 순**으로 정렬하고 5권까지만 보여 준 뒤 "더 보기"로 펼친다.

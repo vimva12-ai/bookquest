@@ -4,6 +4,7 @@ import type { Book, Genre, ReadingLog } from "@/types/database";
 import { GENRE_INFO } from "@/lib/game/stats";
 import { toLocalDateStr } from "@/lib/date";
 import { DOW_MON_FIRST, mondayIndex } from "@/lib/reading/periods";
+import { longestStreak } from "@/lib/reading/streak";
 import {
   BOOK_PICKS, METHOD_BOOKS, STARTER_PICKS, normalizeTitle, type BookPick,
 } from "@/lib/reading/book-picks";
@@ -126,14 +127,8 @@ export function analyzeReading(logs: ReadingLog[], books: Book[], currentStreak:
   const bestWeekday = activeWeekdayWindow >= 4 && weekdayTotal > 0 ? weekdaySum.indexOf(Math.max(...weekdaySum)) : null;
   const weekendShare = weekdayTotal > 0 ? (weekdaySum[5] + weekdaySum[6]) / weekdayTotal : 0;
 
-  // 최장 연속 독서
-  let longest = 0, run = 0, prevDate: string | null = null;
-  for (const d of activeDates) {
-    if (prevDate !== null && toLocalDateStr(addDays(new Date(`${prevDate}T00:00:00`), 1)) === d) run++;
-    else run = 1;
-    longest = Math.max(longest, run);
-    prevDate = d;
-  }
+  // 최장 연속 독서 — 통계 탭의 "연속 독서"(currentStreak)와 같은 방식으로 센다 (src/lib/reading/streak.ts)
+  const longest = longestStreak(activeDates);
 
   // 장르 (전체 기간 — 캐릭터 스탯과 같은 기준)
   const genreKeys = Object.keys(GENRE_INFO) as Genre[];

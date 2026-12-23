@@ -28,6 +28,8 @@ export interface UserProfile {
   exp: number;
   gold: number;
   selected_title_id: string;
+  // 마지막으로 읽은 날(last_read_date)까지 이어진 연속 일수 — 페이지를 기록할 때 AppShell.saveStreak가 다시 세어 저장한다.
+  // ⚠️ 화면·칭호·업적에 이 값을 그대로 쓰지 말 것: 그 뒤로 쉬어도 줄지 않는다. readingStreak(logs, today)로 센다 (src/lib/reading/streak.ts)
   streak: number;
   last_read_date: string | null;
   created_at: string;

@@ -17,6 +17,7 @@ import { toLocalDateStr } from "@/lib/date";
 import { useToday } from "@/components/record/useToday";
 import { statsFromLogs } from "@/lib/game/stats";
 import { loadAllBookNotes, loadAllLogs } from "@/lib/reading/load-logs";
+import { latestRun, longestStreak, readDatesOf } from "@/lib/reading/streak";
 import { createSerialQueue } from "@/lib/serial-queue";
 import { withTimeout } from "@/lib/supabase/fetch-all";
 import {
@@ -209,29 +210,56 @@ export function AppShell({
     setCharacter((prev) => ({ ...prev, stats: { ...prev.stats, ...newStats } }));
   }, [supabase, userId]);
 
-  // 기록 직후 처리(기록 전부 다시 받기 → 스탯 저장)는 한 번에 하나씩 차례로 한다.
-  // 연달아 기록하면 두 처리가 겹쳐서, 먼저 시작해 늦게 끝난 쪽(새 기록이 빠진 합계)이 스탯을 덮어쓸 수 있기 때문이다
+  // 연속 독서 일수를 다시 세어 저장 (users.streak = 마지막으로 읽은 날까지 이어진 날 수, users.last_read_date = 그 마지막 날).
+  // 예전처럼 저장된 값에 +1 하지 않는다 — 하루를 건너뛰어도 끊기지 않고 계속 올라갔다. 기록 날짜로 처음부터 다시 센다.
+  // 화면은 이 저장값이 아니라 readingStreak(logs, today)로 그린다 (저장값은 "마지막으로 읽은 날" 기준이라 그 뒤로 쉬어도 줄지 않는다).
+  // ⚠️ saveStats와 같다 — 반드시 "전부 받은" 기록만 넘길 것
+  const saveStreak = useCallback(async (allLogs: ReadingLog[]) => {
+    const { lastReadDate, days } = latestRun(readDatesOf(allLogs));
+    let saved = false;
+    try {
+      const { error } = await withTimeout(
+        async (signal) =>
+          await supabase
+            .from("users")
+            .update({ streak: days, last_read_date: lastReadDate })
+            .eq("id", userId)
+            .abortSignal(signal)
+      );
+      saved = !error;
+    } catch {
+      // 시간 초과 — 저장됐는지 알 수 없다
+    }
+    if (!saved) return;
+    setCharacter((prev) => ({ ...prev, profile: { ...prev.profile, streak: days, last_read_date: lastReadDate } }));
+  }, [supabase, userId]);
+
+  // 기록 직후 처리(기록 전부 다시 받기 → 스탯·연속 독서 저장)는 한 번에 하나씩 차례로 한다.
+  // 연달아 기록하면 두 처리가 겹쳐서, 먼저 시작해 늦게 끝난 쪽(새 기록이 빠진 합계)이 스탯을 덮어쓸 수 있기 때문이다.
+  // 전부 받은 기록을 돌려준다 (전부 받지 못했으면 null)
   const [inOrder] = useState(createSerialQueue);
   const syncLogsAndStats = useCallback(
     () =>
       inOrder(async () => {
-        // 기록을 한 번만 전부 받아 화면(퀘스트)과 스탯 계산에 같이 쓴다.
-        // 전부 받지 못했으면(null) 스탯은 건드리지 않는다 — 다음에 기록할 때 다시 계산된다
+        // 기록을 한 번만 전부 받아 화면(퀘스트·연속 독서)과 스탯 계산에 같이 쓴다.
+        // 전부 받지 못했으면(null) 스탯·연속 독서는 건드리지 않는다 — 다음에 기록할 때 다시 계산된다
         const allLogs = await refreshLogs();
-        if (allLogs) await saveStats(allLogs);
+        if (allLogs) await Promise.all([saveStats(allLogs), saveStreak(allLogs)]);
+        return allLogs;
       }),
-    [inOrder, refreshLogs, saveStats]
+    [inOrder, refreshLogs, saveStats, saveStreak]
   );
 
   // 칭호 자동 해금 체크
   const checkAndUnlockTitles = useCallback(
-    async (updatedCharacter: CharacterData, completedBooks: number, genresRead: number) => {
+    async (updatedCharacter: CharacterData, completedBooks: number, genresRead: number, bestStreak: number) => {
       const ctx = buildTitleContext(
         updatedCharacter.profile,
         updatedCharacter.stats,
         completedBooks,
         genresRead,
-        0 // monthlyPages — 추후 구현
+        0, // monthlyPages — 추후 구현
+        bestStreak
       );
       const alreadyUnlocked = [
         "apprentice",
@@ -255,32 +283,35 @@ export function AppShell({
     [supabase, userId]
   );
 
-  // EXP·골드·스트릭 업데이트
+  // EXP·골드 업데이트 (페이지 기록 직후). 연속 독서는 여기서 더하지 않고, 기록을 전부 다시 받은 뒤 saveStreak가 다시 세어 저장한다
   const handleStatChange = useCallback(
-    async (expDelta: number, goldDelta: number, streakDelta: number = 0) => {
+    async (expDelta: number, goldDelta: number) => {
       const newExp    = character.profile.exp    + expDelta;
       const newGold   = character.profile.gold   + goldDelta;
       const newLevel  = getLevelFromExp(newExp);
-      const newStreak = character.profile.streak + streakDelta;
-      const today     = toLocalDateStr();
 
-      const updatedProfile = { ...character.profile, exp: newExp, gold: newGold, level: newLevel, streak: newStreak };
-      setCharacter((prev) => ({ ...prev, profile: updatedProfile }));
+      const updatedProfile = { ...character.profile, exp: newExp, gold: newGold, level: newLevel };
+      // streak·last_read_date는 saveStreak가 따로 바꾸므로 여기서 덮어쓰지 않는다
+      setCharacter((prev) => ({ ...prev, profile: { ...prev.profile, exp: newExp, gold: newGold, level: newLevel } }));
 
       await supabase
         .from("users")
-        .update({ exp: newExp, gold: newGold, level: newLevel, streak: newStreak, last_read_date: today })
+        .update({ exp: newExp, gold: newGold, level: newLevel })
         .eq("id", userId);
 
-      await syncLogsAndStats();
+      const allLogs = await syncLogsAndStats();
 
       // 칭호 체크
       const completedBooks = books.filter((b) => b.status === "complete").length;
       const genresRead = new Set(books.map((b) => b.genre)).size;
+      // "30일 연속 독서" 칭호는 가장 길게 이어 읽은 날 수로 본다.
+      // 기록을 전부 받지 못했으면(null) 이번에는 0으로 넘겨 판단을 미룬다 — 칭호는 한 번 주면 DB에 남으므로
+      // 확인하지 못한 기록으로 주지 않는다. 최장 기록 기준이라 다음에 기록할 때 다시 확인된다
       await checkAndUnlockTitles(
         { ...character, profile: updatedProfile },
         completedBooks,
-        genresRead
+        genresRead,
+        allLogs ? longestStreak(readDatesOf(allLogs)) : 0
       );
     },
     [character, supabase, userId, syncLogsAndStats, books, checkAndUnlockTitles]
@@ -319,6 +350,12 @@ export function AppShell({
     [character, supabase, userId]
   );
 
+  // 가장 길게 이어 읽은 날 수 — 저장된 값(users.streak)이 아니라 기록 날짜로 직접 센다 (src/lib/reading/streak.ts).
+  // 연속 독서 업적은 이 값으로 본다: "지금" 연속 일수로 보면 하루 쉬는 순간 달성한 업적이 사라진다.
+  // (지금 이어지고 있는 연속 일수는 통계 탭이 자기가 받은 기록으로 센다)
+  // logs가 전부가 아닐 때(logsComplete = false)는 실제보다 적게 나올 수 있다 — 업적 탭이 그동안 "불러오는 중"으로 보여 준다
+  const bestStreak = useMemo(() => longestStreak(readDatesOf(logs)), [logs]);
+
   // 업적 통계 계산
   const achievementStats = useMemo((): AchievementStats => {
     const completed = books.filter((b) => b.status === "complete");
@@ -335,8 +372,8 @@ export function AppShell({
       totalBooks: books.length,
       completedBooks: completed.length,
       totalPagesRead,
-      streak: character.profile.streak,
-      loginStreak: character.profile.streak,
+      streak: bestStreak,
+      loginStreak: bestStreak, // 접속 기록은 따로 없어서 연속 독서와 같은 값을 쓴다
       hasReadingLog: totalPagesRead > 0,
       hasFirstComplete: completed.length > 0,
       hasFirstEquip: equippedTiers.length > 0,
@@ -352,7 +389,7 @@ export function AppShell({
       ),
       memoCount: 0, // Phase 3에서 메모 기능 추가
     };
-  }, [books, character]);
+  }, [books, character, bestStreak]);
 
   // 퀘스트 생성 (시드 기반, 날짜 고정) + 진행도 계산
   const quests = useMemo(
@@ -454,12 +491,13 @@ export function AppShell({
           {activeTab === "achievements" && (
             <AchievementsTab
               stats={achievementStats}
+              logsComplete={logsComplete}
             />
           )}
           {activeTab === "stats" && (
             <StatsTab
               userId={userId}
-              streak={character.profile.streak}
+              today={today}
             />
           )}
         </div>

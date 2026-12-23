@@ -1389,7 +1389,7 @@ interface Props {
   userId: string;
   logs: ReadingLog[];
   onBooksChange: () => void;
-  onStatChange: (expDelta: number, goldDelta: number, streakDelta: number) => void;
+  onStatChange: (expDelta: number, goldDelta: number) => void;
   onMemoChange?: () => void;
   bookNotes?: ReadingNote[]; // 책 메모 (AppShell.notes) — 카드의 메모 개수·최근 메모 표시용
   today: string; // 오늘(로컬 YYYY-MM-DD) — AppShell의 useToday 값. 화면에 그리는 날짜 계산은 이 값만 쓴다
@@ -1591,18 +1591,9 @@ export function LibraryTab({ books, userId, logs, onBooksChange, onStatChange, o
       target_date: willComplete ? null : (targetDate ?? recordingBook.target_date ?? null),
     }).eq("id", recordingBook.id);
 
-    // 3. 스트릭 업데이트 — 오늘 처음 기록이면 +1, 이미 기록했으면 0
-    const todayStr = toLocalDateStr();
-    const { data: todayLogs } = await supabase
-      .from("reading_logs")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("date", todayStr);
-    // 방금 insert한 것 포함해서 1개면 오늘 첫 기록
-    const isFirstTodayLog = (todayLogs?.length ?? 0) <= 1;
-
-    // 4. 스탯 업데이트 (EXP·골드·스트릭)
-    onStatChange(expDelta, goldDelta, isFirstTodayLog ? 1 : 0);
+    // 3. 스탯 업데이트 (EXP·골드). 연속 독서 일수는 여기서 더하지 않는다 —
+    //    AppShell이 기록을 다시 받은 뒤 날짜로 처음부터 다시 센다 (src/lib/reading/streak.ts)
+    onStatChange(expDelta, goldDelta);
 
     if (fastBonusMsg) setToast(fastBonusMsg);
 

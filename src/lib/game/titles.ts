@@ -9,7 +9,7 @@ export interface TitleCheckContext {
   empathy: number;
   insight: number;
   creation: number;
-  streak: number;
+  streak: number;           // 가장 길게 이어 읽은 날 수 (src/lib/reading/streak.ts의 longestStreak) — users.streak 아님
   totalBooksCompleted: number;
   genresRead: number;       // 읽은 장르 종류 수
   monthlyPages: number;     // 이번 달 읽은 페이지
@@ -145,12 +145,14 @@ export const ALL_TITLES: TitleDef[] = [
 ];
 
 // 프로필 + 스탯으로 TitleCheckContext 생성
+// bestStreak: 가장 길게 이어 읽은 날 수. 프로필의 streak(저장값)는 쓰지 않는다 — 독서 기록 날짜로 직접 센 값을 넘긴다
 export function buildTitleContext(
   profile: UserProfile,
   stats: UserStats,
   totalBooksCompleted: number,
   genresRead: number,
-  monthlyPages: number
+  monthlyPages: number,
+  bestStreak: number
 ): TitleCheckContext {
   return {
     level: profile.level,
@@ -158,7 +160,7 @@ export function buildTitleContext(
     empathy: stats.empathy,
     insight: stats.insight,
     creation: stats.creation,
-    streak: profile.streak,
+    streak: bestStreak,
     totalBooksCompleted,
     genresRead,
     monthlyPages,

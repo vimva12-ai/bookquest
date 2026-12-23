@@ -5,11 +5,15 @@ import { ACHIEVEMENTS, isAchieved, type AchievementStats } from "@/lib/game/achi
 
 interface Props {
   stats: AchievementStats;
+  /** false면 독서 기록을 아직 전부 받지 못했다 — 연속 독서 업적(needsAllLogs)의 진행도가 실제보다 적을 수 있다 */
+  logsComplete: boolean;
 }
 
-export function AchievementsTab({ stats }: Props) {
+export function AchievementsTab({ stats, logsComplete }: Props) {
   const total = ACHIEVEMENTS.length;
   const doneCount = ACHIEVEMENTS.filter((a) => isAchieved(a, stats)).length;
+  // 독서 기록을 전부 받기 전이라 달성 여부를 아직 모르는 업적 수 (연속 독서) — 그동안 달성 개수는 실제보다 적을 수 있다
+  const pendingCount = logsComplete ? 0 : ACHIEVEMENTS.filter((a) => a.needsAllLogs && !isAchieved(a, stats)).length;
 
   return (
     <div className="flex flex-col gap-4">
@@ -19,6 +23,9 @@ export function AchievementsTab({ stats }: Props) {
           <h3 className="font-bold text-gray-800 dark:text-gray-100 text-sm">🏆 업적</h3>
           <span className="text-sm font-bold text-[#3D5A3E] dark:text-[#6BA368]">
             {doneCount} / {total}
+            {pendingCount > 0 && (
+              <span className="ml-1 text-[10px] font-normal text-gray-400 dark:text-gray-500">(확인 중 {pendingCount})</span>
+            )}
           </span>
         </div>
         {/* 전체 진행 바 */}
@@ -37,6 +44,9 @@ export function AchievementsTab({ stats }: Props) {
           const progress = achievement.getProgress(stats);
           const total = achievement.total ?? 1;
           const percent = Math.min((progress / total) * 100, 100);
+          // 기록을 전부 받기 전에는 연속 독서 업적을 "미달성"으로 단정하지 않는다
+          // (일부 기록만으로도 이미 달성이면 달성은 확실하므로 그대로 보여 준다)
+          const pending = !done && !logsComplete && achievement.needsAllLogs === true;
 
           return (
             <div
@@ -76,7 +86,10 @@ export function AchievementsTab({ stats }: Props) {
                   </p>
 
                   {/* 진행도 바 (미달성 시) */}
-                  {!done && (
+                  {pending && (
+                    <p className="text-[10px] text-gray-400 dark:text-gray-500">독서 기록을 불러오는 중이에요…</p>
+                  )}
+                  {!done && !pending && (
                     <div className="flex items-center gap-2">
                       <div className="flex-1 h-1.5 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
                         <div

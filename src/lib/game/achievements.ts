@@ -10,6 +10,9 @@ export interface AchievementDef {
   total?: number;
   // 진행도 계산 함수
   getProgress: (stats: AchievementStats) => number;
+  // true면 독서 기록 "전부"가 있어야 진행도를 알 수 있는 업적(연속 독서).
+  // 기록을 일부만 받은 동안에는 실제보다 적게 계산되므로, 업적 탭이 미달성으로 단정하지 않고 "불러오는 중"으로 보여 준다
+  needsAllLogs?: boolean;
 }
 
 // 업적 체크에 필요한 통합 통계
@@ -17,8 +20,8 @@ export interface AchievementStats {
   totalBooks: number;           // 등록한 책 수
   completedBooks: number;       // 완독한 책 수
   totalPagesRead: number;       // 누적 읽은 페이지
-  streak: number;               // 현재 연속 독서 일수
-  loginStreak: number;          // 연속 접속 일수
+  streak: number;               // 가장 길게 이어 읽은 날 수 (지금 연속 일수가 아니다 — 하루 쉬어도 달성한 업적이 남게)
+  loginStreak: number;          // 연속 접속 일수 (접속 기록이 없어 지금은 streak와 같은 값이 들어온다)
   hasReadingLog: boolean;       // 독서 기록 있음
   hasFirstComplete: boolean;    // 첫 완독 여부
   hasFirstEquip: boolean;       // 첫 장비 구매 여부
@@ -49,29 +52,29 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     id: "login_3", title: "습관 만들기", desc: "3일 연속 앱 접속", reward: "+30 Gold",
-    icon: "📱", total: 3,
+    icon: "📱", total: 3, needsAllLogs: true,
     getProgress: (s) => Math.min(s.loginStreak, 3),
   },
 
   // ── 연속 독서 ────────────────────────────────────────
   {
     id: "streak_7", title: "꾸준함의 시작", desc: "7일 연속 독서", reward: "+100 Gold",
-    icon: "🔥", total: 7,
+    icon: "🔥", total: 7, needsAllLogs: true,
     getProgress: (s) => Math.min(s.streak, 7),
   },
   {
     id: "streak_14", title: "2주의 열정", desc: "14일 연속 독서", reward: "+200 Gold",
-    icon: "🔥", total: 14,
+    icon: "🔥", total: 14, needsAllLogs: true,
     getProgress: (s) => Math.min(s.streak, 14),
   },
   {
     id: "streak_30", title: "강철 의지", desc: "30일 연속 독서", reward: "칭호: 강철 의지",
-    icon: "💎", total: 30,
+    icon: "💎", total: 30, needsAllLogs: true,
     getProgress: (s) => Math.min(s.streak, 30),
   },
   {
     id: "streak_100", title: "전설의 독서가", desc: "100일 연속 독서", reward: "칭호 + 500G",
-    icon: "🏆", total: 100,
+    icon: "🏆", total: 100, needsAllLogs: true,
     getProgress: (s) => Math.min(s.streak, 100),
   },
 

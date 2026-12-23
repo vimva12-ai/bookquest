@@ -15,6 +15,7 @@ import {
 } from "@/lib/reading/periods";
 import { analyzeReading } from "@/lib/reading/insights";
 import { loadAllLogs } from "@/lib/reading/load-logs";
+import { readingStreak } from "@/lib/reading/streak";
 import { HabitCard, BookPicksCard } from "@/components/tabs/ReadingInsights";
 
 // 차트·잔디 색은 globals.css의 CSS 변수(--chart-*, --streak-*)로 관리한다.
@@ -203,10 +204,10 @@ function StreakCalendar({ pagesByDate }: { pagesByDate: Map<string, number> }) {
 // ─── 통계 탭 메인 ────────────────────────────────────────
 interface Props {
   userId: string;
-  streak: number;
+  today: string; // 오늘(로컬 YYYY-MM-DD) — AppShell의 useToday 값. 연속 독서 일수를 세는 기준이다 (자정이 지나면 바뀐다)
 }
 
-export function StatsTab({ userId, streak }: Props) {
+export function StatsTab({ userId, today }: Props) {
   const supabase = getSupabaseBrowserClient();
   const [books, setBooks] = useState<Book[]>([]);
   const [logs, setLogs] = useState<ReadingLog[]>([]);
@@ -246,8 +247,11 @@ export function StatsTab({ userId, streak }: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, reloadCount]);
 
+  // 연속 독서 일수 — 이 탭이 방금 받은 기록의 날짜로 직접 센다 (저장된 users.streak는 쓰지 않는다)
+  const streakDays = useMemo(() => readingStreak(logs, today).current, [logs, today]);
+
   // 독서 습관 분석 (규칙 기반, 기록이 바뀔 때만 다시 계산)
-  const insights = useMemo(() => analyzeReading(logs, books, streak), [logs, books, streak]);
+  const insights = useMemo(() => analyzeReading(logs, books, streakDays), [logs, books, streakDays]);
 
   if (loading) {
     return (
@@ -443,7 +447,7 @@ export function StatsTab({ userId, streak }: Props) {
     <div className="flex flex-col gap-4">
       {/* ── 요약 지표 ── */}
       <div className={`${CARD} !px-2 !py-3 grid grid-cols-4 divide-x divide-gray-100 dark:divide-white/10`}>
-        <StatTile icon="🔥" label="연속 독서" value={`${streak}`} unit="일" />
+        <StatTile icon="🔥" label="연속 독서" value={`${streakDays}`} unit="일" />
         <StatTile icon="📚" label="완독" value={`${completedBooks}`} unit="권" />
         <StatTile icon="📄" label="총 페이지" value={totalPages.toLocaleString()} unit="p" />
         <StatTile icon="⏱️" label="평균 완독"
