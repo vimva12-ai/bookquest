@@ -1,4 +1,4 @@
-// 이 파일이 하는 일: "연결해서 읽기"의 메모를 밖으로 공유하는 글 만들기 (AI 요약 글과 메모 모음 글이 함께 쓴다. DOM·DB 없음)
+// 이 파일이 하는 일: 메모를 밖으로 공유하는 글 만들기 — "연결해서 읽기"의 AI 요약 글·메모 모음 글, 메모 하나 글 (DOM·DB 없음)
 // - 밖으로 나가는 글이라 일기는 언제나 뺀다 (shareableNotes). 일기에만 붙은 태그도 제목 줄에 넣지 않는다 (shareTags)
 import { dayLabel, noteDate } from "@/lib/journal";
 import { positionLabel } from "@/lib/memo-position";
@@ -32,6 +32,17 @@ export function memoHeading(note: ReadingNote, from: ShareFrom, bookTitleById: M
   const title = "tags" in from && note.book_id ? bookTitleById.get(note.book_id) : null;
   const where = [title && `「${title}」`, positionLabel(note)].filter(Boolean).join(" ");
   return [where, dayLabel(noteDate(note))].filter(Boolean).join(" · ");
+}
+
+/** 메모 하나를 공유하는 글. 책 메모는 책 이름·위치를 붙이고 따옴표로 감싼다. 외부 메모는 본문만. 둘 다 끝에 서명 한 줄 */
+export function buildNoteText(note: ReadingNote, bookTitleById: Map<string, string>): string {
+  const text = plainNoteText(note.content).trim();
+  const foot = "— Book Quest에서 기록 중 📚";
+  if (note.source !== "book") return `${text}\n\n${foot}`;
+  // 책 이름을 아직 모르면(다른 기기에서 방금 추가한 책) 위치만이라도 적는다
+  const title = note.book_id ? bookTitleById.get(note.book_id) : null;
+  const where = [title && `「${title}」`, positionLabel(note)].filter(Boolean).join(" ");
+  return [where && `📖 ${where}`, `"${text}"`, foot].filter(Boolean).join("\n\n");
 }
 
 /** 메모 원문을 하나씩 줄로 나눠 이어 붙인 글 (받은 순서 그대로) */

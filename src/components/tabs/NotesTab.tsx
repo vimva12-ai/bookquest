@@ -4,6 +4,7 @@
 //   "📖 책으로"를 누르면 내 책의 메모로 옮긴다 (같은 행의 소속만 바꾸므로 쓴 시각·태그·연결은 그대로 — MoveToBookModal)
 // - 연결 지도: 책·메모·연결을 그래프로 (NoteGraphView)
 // - 메모 본문을 누르면 메모 상세(NoteDetailModal: 연결된 메모·주변 지도), 입력창에서 [[ 로 다른 메모 링크
+// - 메모마다 "공유" (ShareNoteButton). 일기에는 없다
 // - 검색(본문·책 제목·태그) + 책별 필터 + 태그 칩(누르면 그 태그 메모를 책·외부 구분 없이 모아 보기)
 // - "🧵 연결해서 읽기": 태그를 여러 개 골라 메모를 시간순으로 한 줄로 이어 읽기 (TagThreadModal). 연결 지도에서 같은 태그 묶음을 두 번 눌러도 열린다 (책 별이면 그 책 메모)
 // - "🌱 그때의 내 생각": 14일 넘은 메모 하나를 날짜 시드로 골라 위에 보여 준다 (같은 날엔 같은 메모)
@@ -27,6 +28,7 @@ import { NoteGraphView } from "@/components/notes/NoteGraphView";
 import { NoteDetailModal } from "@/components/notes/NoteDetailModal";
 import { MoveToBookModal } from "@/components/notes/MoveToBookModal";
 import { NoteText } from "@/components/notes/NoteText";
+import { ShareNoteButton } from "@/components/notes/ShareNoteButton";
 import { TagThreadModal } from "@/components/notes/TagThreadModal";
 import { WikiTextarea } from "@/components/notes/WikiTextarea";
 import type { Book, NoteSource, ReadingNote } from "@/types/database";
@@ -395,9 +397,10 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
               pending={taggingIds.has(note.id)}
               className="mt-2"
             />
-            <div className="flex items-center justify-between gap-2 mt-2">
+            {/* 외부 메모는 버튼이 5개라 좁은 화면에서는 날짜 아래 줄로 내려간다 */}
+            <div className="flex flex-wrap items-center gap-x-2 mt-2">
               <span className="text-xs text-gray-500 dark:text-gray-400">{friendlyNoteDate(note.created_at)}</span>
-              <div className="flex gap-0.5 items-center -mr-2.5">
+              <div className="flex flex-wrap justify-end gap-0.5 items-center ml-auto -mr-2.5">
                 {deleteConfirmId === note.id ? (
                   <>
                     <span className="text-[13px] text-gray-600 dark:text-gray-300 mr-1">삭제할까요?</span>
@@ -422,6 +425,7 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
                     >
                       🔗 연결
                     </button>
+                    <ShareNoteButton note={note} bookTitleById={bookTitleById} onNotice={setToast} />
                     {isExternal && (
                       <>
                         <button
@@ -732,7 +736,7 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
 
       {showConnect && <ClaudeConnectModal userId={userId} onClose={() => setShowConnect(false)} />}
 
-      {moved && !toast && (
+      {moved && (
         <div
           role="status"
           className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[70] flex items-center gap-1 w-max max-w-[calc(100vw-2rem)] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-[13px] pl-4 pr-1.5 py-1 rounded-full shadow-lg"
@@ -748,7 +752,10 @@ export function NotesTab({ userId, books, onMemoChange }: Props) {
       )}
 
       {toast && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[70] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg whitespace-nowrap">
+        // "되돌리기"가 떠 있으면 가리지 않게 그 위에 띄운다
+        <div
+          className={`fixed ${moved ? "bottom-36" : "bottom-20"} left-1/2 -translate-x-1/2 z-[70] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg whitespace-nowrap`}
+        >
           {toast}
         </div>
       )}

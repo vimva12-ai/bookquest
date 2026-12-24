@@ -15,10 +15,10 @@ import { WikiTextarea } from "@/components/notes/WikiTextarea";
 import { TagChips } from "@/components/notes/TagChips";
 import { PositionInput } from "@/components/notes/PositionInput";
 import { PhotoTextModal } from "@/components/notes/PhotoTextModal";
+import { ShareNoteButton } from "@/components/notes/ShareNoteButton";
 import { friendlyNoteDate, linkWikiTargets } from "@/lib/notes";
 import { parsePosition, positionInputOf, positionLabel, usualUnit, type PositionUnit } from "@/lib/memo-position";
 import { bookTitleTag, cleanTags, noteTags, tagRelated } from "@/lib/tags";
-import { plainNoteText } from "@/lib/wikilinks";
 import { appendPhotoText } from "@/lib/photo-text";
 import type { Book, ReadingNote } from "@/types/database";
 
@@ -273,31 +273,6 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
     if (message) setShareToast(message);
   }
 
-  function buildShareText(memo: ReadingNote): string {
-    const position = positionLabel(memo);
-    return `📖 「${book.title}」${position ? ` ${position}` : ""}\n\n"${plainNoteText(memo.content)}"\n\n— Book Quest에서 기록 중 📚`;
-  }
-
-  async function handleShare(memo: ReadingNote) {
-    const text = buildShareText(memo);
-
-    if (navigator.share) {
-      try {
-        await navigator.share({ text });
-        return;
-      } catch {
-        // 사용자가 취소하거나 지원 안 되면 클립보드 폴백
-      }
-    }
-
-    try {
-      await navigator.clipboard.writeText(text);
-      setShareToast("📋 클립보드에 복사되었습니다!");
-    } catch {
-      setShareToast("공유 기능을 사용할 수 없습니다");
-    }
-  }
-
   const actionCls = "min-h-9 px-2.5 rounded-lg text-[13px] font-medium transition-colors";
 
   return (
@@ -518,12 +493,7 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
                             >
                               🔗 연결
                             </button>
-                            <button
-                              onClick={() => handleShare(memo)}
-                              className={`${actionCls} text-[#4A7A8A] dark:text-[#7FB0BF] hover:bg-[#4A7A8A]/10`}
-                            >
-                              공유
-                            </button>
+                            <ShareNoteButton note={memo} bookTitleById={bookTitleById} onNotice={setShareToast} />
                             <button
                               onClick={() => startEdit(memo)}
                               className={`${actionCls} text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10`}
@@ -600,7 +570,7 @@ export function MemoModal({ book, userId, books, onClose, onMemoCountChange }: P
 
         {/* 공유 토스트 */}
         {shareToast && (
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-[70] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg">
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 w-max max-w-[90%] z-[70] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg">
             {shareToast}
           </div>
         )}

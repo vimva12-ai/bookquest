@@ -2,12 +2,14 @@
 // - 연결된 메모 = note_links로 연결된 메모 ∪ 본문에서 이 메모를 [[ ]]로 가리키는 메모
 //   각 항목에 "↗ 이 메모가 언급" / "↩ 이 메모를 언급" 표시
 // - 같은 태그 메모 = 태그가 겹치는 메모 (위 연결과 겹치면 뺀다)
+// - "공유"는 지금 보는 메모 하나를 공유한다 (ShareNoteButton. 일기에는 없다)
 // - 화면 안에서 이동한 기록을 쌓아 "← 뒤로"로 돌아간다
 // - MemoModal(z-50) 위, LinkPickerModal(z-60) 아래 → z-[55]
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { NoteText } from "@/components/notes/NoteText";
+import { ShareNoteButton } from "@/components/notes/ShareNoteButton";
 import { TagChips } from "@/components/notes/TagChips";
 import { friendlyNoteDate, noteOriginLabel, notesMentioning } from "@/lib/notes";
 import { bookTitleTag, noteTags, tagRelated } from "@/lib/tags";
@@ -38,6 +40,12 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
   const [history, setHistory] = useState<string[]>([noteId]);
   const currentId = history[history.length - 1];
   const note = noteById.get(currentId);
+  const [shareNotice, setShareNotice] = useState<{ noteId: string; message: string } | null>(null); // 복사했어요 등 (그 메모를 보는 동안만, 잠깐)
+  useEffect(() => {
+    if (!shareNotice) return;
+    const t = setTimeout(() => setShareNotice(null), 2500);
+    return () => clearTimeout(t);
+  }, [shareNotice]);
 
   function go(id: string) {
     if (id !== currentId) setHistory((h) => [...h, id]);
@@ -78,7 +86,7 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md max-h-[90dvh] bg-white dark:bg-[#242B24] rounded-t-3xl sm:rounded-2xl shadow-xl flex flex-col"
+        className="relative w-full sm:max-w-md max-h-[90dvh] bg-white dark:bg-[#242B24] rounded-t-3xl sm:rounded-2xl shadow-xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 헤더 */}
@@ -121,12 +129,20 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
               />
               <div className="flex items-center justify-between mt-2">
                 <span className="text-xs text-gray-500 dark:text-gray-400">{friendlyNoteDate(note.created_at)}</span>
-                <button
-                  onClick={() => onLink(note.id)}
-                  className="min-h-9 text-[13px] font-medium px-2.5 -mr-2.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
-                >
-                  🔗 연결 추가·해제
-                </button>
+                <div className="flex items-center gap-0.5 -mr-2.5">
+                  <ShareNoteButton
+                    key={note.id} // 다른 메모로 이동하면 두 번 누르기 막기를 새로 센다
+                    note={note}
+                    bookTitleById={bookTitleById}
+                    onNotice={(message) => setShareNotice({ noteId: note.id, message })}
+                  />
+                  <button
+                    onClick={() => onLink(note.id)}
+                    className="min-h-9 text-[13px] font-medium px-2.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
+                  >
+                    🔗 연결 추가·해제
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -198,6 +214,16 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
                 </div>
               </section>
             )}
+          </div>
+        )}
+
+        {/* 공유 안내 — 긴 메모를 스크롤한 상태에서도 보이게 창 아래에 띄운다 */}
+        {note && shareNotice?.noteId === note.id && (
+          <div
+            role="status"
+            className="absolute bottom-4 left-1/2 -translate-x-1/2 w-max max-w-[90%] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg"
+          >
+            {shareNotice.message}
           </div>
         )}
       </div>
