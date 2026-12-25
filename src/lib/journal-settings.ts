@@ -10,14 +10,20 @@ interface SettingsClient {
   from: (table: string) => any;
 }
 
-export async function fetchJournalAi(supabase: SettingsClient, userId: string): Promise<boolean> {
+/** 저장된 설정. 읽지 못했으면 null — 설정 화면이 "꺼짐"과 "모름"을 구분해 보여 주는 데 쓴다 */
+export async function readJournalAi(supabase: SettingsClient, userId: string): Promise<boolean | null> {
   try {
     const { data, error } = await supabase.from("users").select("journal_ai").eq("id", userId).maybeSingle();
-    if (error || !data) return false;
+    if (error || !data) return null;
     return (data as { journal_ai?: unknown }).journal_ai === true;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** 일기 본문을 보내도 되는지. 읽지 못했으면 보내지 않는다(false) */
+export async function fetchJournalAi(supabase: SettingsClient, userId: string): Promise<boolean> {
+  return (await readJournalAi(supabase, userId)) === true;
 }
 
 /** 저장에 성공하면 true */

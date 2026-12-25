@@ -73,7 +73,7 @@ export const ALL_TITLES: TitleDef[] = [
   },
   {
     id: "speed_reader", name: "속독의 달인", icon: "⚡", tier: 2, color: "#FF7043",
-    condition: "한 달에 1,500p 이상 읽기",
+    condition: "한 달에 1,500쪽 이상 읽기",
     check: (c) => c.monthlyPages >= 1500,
   },
 

@@ -700,7 +700,7 @@ export class ConstellationScene {
       const n = nodes[i];
       const text = this.labels.get(n.id)!;
       const isBook = n.kind === "book";
-      const size = prio === 0 ? 12 : isBook ? 11 : 10;
+      const size = prio === 0 ? 14 : 13;
       const weight = prio === 0 ? 600 : isBook ? 500 : 400;
       const font = `${weight} ${size}px ${this.fontFamily}`;
       const w = this.measure(ctx, font, text);

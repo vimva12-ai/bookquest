@@ -1,5 +1,5 @@
-// 이 파일이 하는 일: 메모 태그를 작은 칩으로 보여준다. onTagClick이 있으면 눌러서 그 태그로 찾기
-// bookTag(책 제목 태그 — src/lib/tags.ts의 bookTitleTag)를 넘기면 맨 앞에 초록 칩으로 보여 준다
+// 이 파일이 하는 일: 메모 태그를 "#성장 #자아"처럼 보여준다. onTagClick이 있으면 눌러서 그 태그로 찾기
+// bookTag(책 제목 태그 — src/lib/tags.ts의 bookTitleTag)를 넘기면 맨 앞에 검은 글자로 보여 준다
 "use client";
 
 interface Props {
@@ -14,6 +14,9 @@ interface Props {
   className?: string;
 }
 
+const ON = "font-semibold underline decoration-2 underline-offset-4";
+const BUTTON = "inline-flex min-h-11 min-w-11 items-center text-left";
+
 export function TagChips({ tags, bookTag, onBookTagClick, bookTagActive, onTagClick, activeTag, activeTags, pending, className }: Props) {
   if (tags.length === 0 && !pending && !bookTag) return null;
   const active = new Set([...(activeTag ? [activeTag] : []), ...(activeTags ?? [])].map((t) => t.toLowerCase()));
@@ -21,65 +24,49 @@ export function TagChips({ tags, bookTag, onBookTagClick, bookTagActive, onTagCl
   const shown = bookTag ? tags.filter((t) => t.toLowerCase() !== bookTag.toLowerCase()) : tags;
   // 그 책으로 걸러 보는 중이거나, 같은 말의 태그로 찾는 중이면 강조한다
   const bookOn = Boolean(bookTag) && (Boolean(bookTagActive) || active.has(bookTag!.toLowerCase()));
-  const bookCls = `inline-flex items-center text-xs px-2.5 rounded-full transition-colors ${
-    onBookTagClick ? "min-h-8" : "py-1"
-  } ${
-    bookOn
-      ? "bg-[#3D5A3E] text-white"
-      : "bg-[#5B8C5A]/12 text-[#3D5A3E] dark:bg-[#5B8C5A]/20 dark:text-[#6BA368]"
-  }`;
   return (
-    <div className={`flex flex-wrap gap-1.5 ${className ?? ""}`}>
+    <div className={`flex min-w-0 flex-wrap items-center gap-x-3 text-[14px] ${className ?? ""}`}>
       {bookTag &&
         (onBookTagClick ? (
           <button
             type="button"
             title="이 책의 메모 보기"
+            aria-pressed={bookOn}
             onClick={(e) => {
               e.stopPropagation();
               onBookTagClick();
             }}
-            className={`${bookCls} ${bookOn ? "" : "hover:bg-[#5B8C5A]/25"}`}
+            className={`${BUTTON} text-ink ${bookOn ? ON : ""}`}
           >
             #{bookTag}
           </button>
         ) : (
-          <span title="책 제목 태그" className={bookCls}>
+          <span title="책 제목 태그" className={`text-ink ${bookOn ? ON : ""}`}>
             #{bookTag}
           </span>
         ))}
       {shown.map((t) => {
         const isActive = active.has(t.toLowerCase());
-        const cls = `inline-flex items-center text-xs px-2.5 rounded-full transition-colors ${
-          onTagClick ? "min-h-8" : "py-1"
-        } ${
-          isActive
-            ? "bg-[#8A6420] text-white"
-            : "bg-[#C4933F]/12 text-[#8A6420] dark:bg-[#C4933F]/20 dark:text-[#E0B868]"
-        }`;
         return onTagClick ? (
           <button
             key={t}
             type="button"
+            aria-pressed={isActive}
             onClick={(e) => {
               e.stopPropagation();
               onTagClick(t);
             }}
-            className={`${cls} ${isActive ? "" : "hover:bg-[#C4933F]/25"}`}
+            className={`${BUTTON} text-accent ${isActive ? ON : ""}`}
           >
             #{t}
           </button>
         ) : (
-          <span key={t} className={cls}>
+          <span key={t} className={`text-accent ${isActive ? ON : ""}`}>
             #{t}
           </span>
         );
       })}
-      {pending && (
-        <span className="inline-flex items-center text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400 animate-pulse">
-          🏷 태그 만드는 중…
-        </span>
-      )}
+      {pending && <span className="animate-pulse text-[13px] text-muted">태그 만드는 중…</span>}
     </div>
   );
 }

@@ -6,7 +6,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { toLocalDateStr } from "@/lib/date";
+import { DEFAULT_TIME_ZONE, localDateOfInstant, todayInTimeZone, toLocalDateStr } from "@/lib/date";
 
 function subscribe(onChange: () => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -31,6 +31,18 @@ function subscribe(onChange: () => void) {
 }
 
 const getToday = () => toLocalDateStr(); // 같은 날이면 같은 글자라 React가 다시 그리지 않는다
+
+const never = () => () => {};
+const seoulDateOf = (value: string) => todayInTimeZone(DEFAULT_TIME_ZONE, new Date(value)) ?? localDateOfInstant(value);
+
+/**
+ * 시각(created_at 등)을 날짜로 바꾸는 함수를 돌려준다 — 서버에서 그려지는 첫 화면용.
+ * 화면을 이어받는 순간에는 서버와 같은 한국 날짜를, 그 직후에는 기기 시간대의 날짜를 쓴다 (해외에서도 #418 오류가 나지 않게)
+ */
+export function useDateOfInstant(): (value: string) => string {
+  const ready = useSyncExternalStore(never, () => true, () => false);
+  return ready ? localDateOfInstant : seoulDateOf;
+}
 
 export function useToday(serverToday?: string): string {
   return useSyncExternalStore(subscribe, getToday, () => serverToday ?? getToday());

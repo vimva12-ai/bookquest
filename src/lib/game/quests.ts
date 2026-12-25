@@ -108,11 +108,11 @@ export function generateQuests(
   // ── 일일 퀘스트 풀 ────────────────────────────────────
   const dailyPool = [
     () => ({
-      title: `오늘 ${Math.round(userStats.avgDailyPages * 1.1)}페이지 읽기`,
+      title: `오늘 ${Math.round(userStats.avgDailyPages * 1.1)}쪽 읽기`,
       reward: 20, total: Math.round(userStats.avgDailyPages * 1.1), type: "pages_today", icon: "📖",
     }),
     () => ({
-      title: `오늘 ${Math.max(15, Math.round(userStats.avgDailyPages * 0.5))}페이지 이상 읽기`,
+      title: `오늘 ${Math.max(15, Math.round(userStats.avgDailyPages * 0.5))}쪽 이상 읽기`,
       reward: 15, total: Math.max(15, Math.round(userStats.avgDailyPages * 0.5)), type: "pages_today", icon: "📖",
     }),
     (r: () => number) => {
@@ -123,19 +123,19 @@ export function generateQuests(
       const start = readPagesAtStart(book, today);
       const target = Math.min(start + 20, book.total_pages);
       if (target <= start) return null;
-      return { title: `"${book.title}" ${target}p까지 읽기`, reward: 25, total: target - start, type: "specific_book", icon: "🎯", bookId: book.id };
+      return { title: `“${book.title}” ${target}쪽까지 읽기`, reward: 25, total: target - start, type: "specific_book", icon: "🎯", bookId: book.id };
     },
     () => ({ title: "오늘도 독서 기록 남기기", reward: 15, total: 1, type: "record_today", icon: "🔥" }),
     () => ({ title: "독서 메모 1개 작성", reward: 20, total: 1, type: "memo", icon: "✏️" }),
     () => ({ title: "앱 접속하기", reward: 10, total: 1, type: "login", icon: "👋" }),
-    () => ({ title: `도전! ${Math.round(userStats.avgDailyPages * 1.1)}p 읽기 (평균+10%)`, reward: 30, total: Math.round(userStats.avgDailyPages * 1.1), type: "pages_challenge", icon: "⚡" }),
+    () => ({ title: `도전! ${Math.round(userStats.avgDailyPages * 1.1)}쪽 읽기 (평균보다 10% 더)`, reward: 30, total: Math.round(userStats.avgDailyPages * 1.1), type: "pages_challenge", icon: "⚡" }),
     () => ({ title: "자기계발 책 읽기", reward: 20, total: 1, type: "genre_read", icon: "📚" }),
   ];
 
   // ── 주간 퀘스트 풀 ────────────────────────────────────
   const weeklyPool = [
     () => ({
-      title: `이번 주 ${Math.round(userStats.avgWeeklyPages * 1.1)}p 읽기 (평균+10%)`,
+      title: `이번 주 ${Math.round(userStats.avgWeeklyPages * 1.1)}쪽 읽기 (평균보다 10% 더)`,
       reward: 100, total: Math.round(userStats.avgWeeklyPages * 1.1), type: "weekly_pages", icon: "📊",
     }),
     () => ({ title: "이번 주 1권 완독하기", reward: 120, total: 1, type: "weekly_complete", icon: "🏆" }),
@@ -150,14 +150,14 @@ export function generateQuests(
       // 이번 주가 시작할 때 남아 있던 쪽의 절반 (최대 150쪽) — 주중에 읽어도 목표가 줄지 않는다
       const target = Math.min(Math.round((book.total_pages - readPagesAtStart(book, weekStart)) * 0.5), 150);
       if (target <= 0) return null;
-      return { title: `"${book.title}" ${target}p 더 읽기`, reward: 90, total: target, type: "weekly_specific", icon: "🎯", bookId: book.id };
+      return { title: `“${book.title}” ${target}쪽 더 읽기`, reward: 90, total: target, type: "weekly_specific", icon: "🎯", bookId: book.id };
     },
   ];
 
   // ── 월간 퀘스트 풀 ────────────────────────────────────
   const monthlyPool = [
     () => ({
-      title: `이번 달 ${Math.round(userStats.avgMonthlyPages * 1.1)}p 읽기 (평균+10%)`,
+      title: `이번 달 ${Math.round(userStats.avgMonthlyPages * 1.1)}쪽 읽기 (평균보다 10% 더)`,
       reward: 500, total: Math.round(userStats.avgMonthlyPages * 1.1), type: "monthly_pages", icon: "📊",
     }),
     () => ({
@@ -173,7 +173,7 @@ export function generateQuests(
       const candidates = booksAtStart(monthStart, false);
       if (!candidates.length) return null;
       const book = candidates[Math.floor(r() * candidates.length)];
-      return { title: `"${book.title}" 완독하기`, reward: 350, total: 1, type: "monthly_specific_complete", icon: "🎯", bookId: book.id };
+      return { title: `“${book.title}” 완독하기`, reward: 350, total: 1, type: "monthly_specific_complete", icon: "🎯", bookId: book.id };
     },
   ];
 

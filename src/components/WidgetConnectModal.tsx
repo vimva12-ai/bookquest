@@ -4,8 +4,10 @@
 "use client";
 
 import { useState } from "react";
+import { Sheet } from "@/components/ui/kit";
 import { createConnectorToken } from "@/lib/connector-tokens";
 import { widgetSetupIntentUrl } from "@/lib/android-app";
+import { useSingleRun } from "@/lib/single-run";
 
 interface Props {
   userId: string;
@@ -15,9 +17,11 @@ interface Props {
 export function WidgetConnectModal({ userId, onClose }: Props) {
   const [state, setState] = useState<"idle" | "working" | "sent" | "error">("idle");
 
-  async function handleConnect() {
+  const once = useSingleRun();
+
+  async function connect() {
     setState("working");
-    const token = await createConnectorToken(userId, "Android 위젯");
+    const token = await createConnectorToken(userId, "Android 위젯").catch(() => null);
     if (!token) {
       setState("error");
       return;
@@ -27,39 +31,23 @@ export function WidgetConnectModal({ userId, onClose }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center px-4">
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
-      <div className="relative bg-white dark:bg-[#242B24] rounded-2xl shadow-xl w-full max-w-sm p-5 flex flex-col gap-3 text-center">
-        <p className="text-3xl">📱</p>
-        <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">홈 화면 위젯 연결</h2>
-        <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
-          위젯이 읽는 중인 책을 보여 주려면 이 계정과 연결해야 해요.
-          <br />
-          연결용 토큰은 노트 탭 → 🤖 Claude 연결의 토큰 목록에 &ldquo;Android 위젯&rdquo;으로 보이고, 거기서 끊을 수 있어요.
-        </p>
-        {state === "sent" ? (
-          <p className="text-xs text-[#3D5A3E] dark:text-[#6BA368]">
-            위젯에 연결 정보를 보냈어요. 홈 화면에서 위젯을 확인해 보세요.
-          </p>
-        ) : state === "error" ? (
-          <p className="text-xs text-[#B85C4A]">연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.</p>
-        ) : null}
-        <div className="flex gap-2">
-          <button
-            onClick={onClose}
-            className="flex-1 py-2.5 rounded-xl bg-gray-100 dark:bg-[#1A1F1A] text-gray-600 dark:text-gray-300 text-sm font-medium"
-          >
-            닫기
-          </button>
-          <button
-            onClick={handleConnect}
-            disabled={state === "working"}
-            className="flex-1 py-2.5 rounded-xl bg-[#3D5A3E] hover:bg-[#2D4A2E] disabled:opacity-50 text-white text-sm font-medium"
-          >
-            {state === "working" ? "연결 중..." : state === "sent" ? "다시 연결" : "연결하기"}
-          </button>
-        </div>
+    <Sheet title="홈 화면 위젯 연결" onClose={onClose} busy={state === "working"}>
+      <p className="leading-[1.75]">위젯이 읽는 중인 책을 보여 주려면 이 계정과 연결해야 해요.</p>
+      <p className="mt-1 leading-[1.75] text-muted">
+        연결을 끊으려면 설정 → Claude 연결의 목록에서 &ldquo;Android 위젯&rdquo;을 지우면 돼요.
+      </p>
+      <p aria-live="polite" className="min-h-[44px] pt-3">
+        {state === "sent" && <span className="text-accent">위젯에 연결 정보를 보냈어요. 홈 화면에서 위젯을 확인해 보세요.</span>}
+        {state === "error" && <span className="text-danger">연결하지 못했어요. 잠시 뒤 다시 눌러 주세요.</span>}
+      </p>
+      <div className="mt-2 flex gap-2.5">
+        <button type="button" onClick={onClose} disabled={state === "working"} className="bq-outline flex-1">
+          닫기
+        </button>
+        <button type="button" onClick={() => void once(connect)} disabled={state === "working"} className="bq-btn flex-1">
+          {state === "working" ? "연결하고 있어요…" : state === "sent" ? "다시 연결" : "연결하기"}
+        </button>
       </div>
-    </div>
+    </Sheet>
   );
 }

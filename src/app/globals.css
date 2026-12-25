@@ -3,54 +3,194 @@
 /* 클래스 기반 다크모드 — .dark가 <html>에 붙어야 dark: 유틸리티 작동 */
 @variant dark (&:where(.dark, .dark *));
 
+/* ─── 디자인 "하루의 궤적" ───────────────────────────────────
+   색은 여기 변수로만 정한다. 밝은/어두운 값이 저절로 바뀌므로 화면 코드에서 dark: 색을 따로 쓰지 않는다.
+   쓰는 법: bg-paper · bg-wash · text-ink · text-muted · text-accent · text-gold · text-danger · border-line · border-hair
+   밝은 값·어두운 값 모두 본문 대비 4.5:1 이상을 확인한 조합이다 (Codex 시안 ③). */
 :root {
-  --bg: #F5F2ED;
-  --surface: #FFFFFF;
-  --text: #2D3A2E;
-  --text-sub: #6B7C6B;
-  --point: #3D5A3E;
-  --gold: #C4933F;
-  --exp: #5B8C5A;
-  --streak-empty: #E8E4DD;
+  --paper: #f5f5f2; /* 화면 바탕 */
+  --wash: #e9ebe7; /* 보조 바탕 (검색창·고른 항목·표지 자리) */
+  --ink: #1c1d1a; /* 본문 */
+  --muted: #535852; /* 보조 글자 */
+  --accent: #a72b18; /* 주요 행동·지금 고른 것 */
+  --on-accent: #ffffff; /* 주요 행동 위 글자 */
+  --gold: #714800; /* 골드·보상 */
+  --danger: #a01642; /* 삭제·오류 */
+  --line: #bcc1ba; /* 구분선 */
+  --hair: #d8dcd5; /* 목록 안 가는 선 */
+  --bar: #89948c; /* 고르지 않은 막대 */
+  color-scheme: light;
 
-  /* 통계 탭 차트 — 라이트/다크 각각 대비를 검증한 값 */
-  --chart-bar: #3D5A3E;
-  --chart-grid: #EEEAE4;
-  --chart-axis: #627362;
-  --chart-cursor: rgba(61, 90, 62, 0.06);
-  /* 잔디 3단계 (1–50p / 51–100p / 101p+): 많이 읽을수록 진하게 */
-  --streak-1: #8DC18C;
-  --streak-2: #5B8C5A;
-  --streak-3: #2D4A2E;
+  /* 통계 탭 차트 */
+  --chart-bar: var(--bar);
+  --chart-grid: var(--hair);
+  --chart-axis: var(--muted);
+  --chart-cursor: rgba(28, 29, 26, 0.05);
+  /* 독서 잔디: 많이 읽을수록 진하게 (밝은 화면) / 밝게 (어두운 화면) */
+  --streak-empty: #e3e6e0;
+  --streak-1: #dba79c;
+  --streak-2: #c4604d;
+  --streak-3: #8c2010;
+
+  --nav-h: calc(68px + env(safe-area-inset-bottom));
+  --pad: 20px;
 }
 
 .dark {
-  --streak-empty: #2A342A;
+  --paper: #171817;
+  --wash: #242623;
+  --ink: #f7f7f3;
+  --muted: #bcc2ba;
+  --accent: #ff997f;
+  --on-accent: #211511;
+  --gold: #efc16c;
+  --danger: #ff90b2;
+  --line: #4d554b;
+  --hair: #373d36;
+  --bar: #8c988d;
+  color-scheme: dark;
 
-  --chart-bar: #6BA368;
-  --chart-grid: #313A31;
-  --chart-axis: #8E9C8E;
-  --chart-cursor: rgba(107, 163, 104, 0.08);
-  /* 다크에서는 많이 읽을수록 밝게 */
-  --streak-1: #43744A;
-  --streak-2: #62A060;
-  --streak-3: #A5D6A0;
+  --chart-cursor: rgba(247, 247, 243, 0.06);
+  --streak-empty: #2b2f2a;
+  --streak-1: #7a4336;
+  --streak-2: #c06c56;
+  --streak-3: #ffb29d;
+}
+
+@media (max-width: 375px) {
+  :root { --pad: 16px; }
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-wash: var(--wash);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-gold: var(--gold);
+  --color-danger: var(--danger);
+  --color-line: var(--line);
+  --color-hair: var(--hair);
+  --color-bar: var(--bar);
+  --font-sans: var(--font-plex), "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+}
+
+@theme {
+  /* 모서리는 0~4px. 그림자는 쓰지 않는다 */
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-2xl: 4px;
+  --radius-3xl: 4px;
+  /* 가장 작은 글자는 13px */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
 }
 
 body {
-  background: var(--bg);
-  color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--wash);
+  color: var(--ink);
+  font-family: var(--font-plex), "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  letter-spacing: -0.03em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
   /* 모바일 앱처럼 스크롤 바운스 제거 */
   overscroll-behavior: none;
 }
 
+@layer base {
+  button, a, input, textarea, select { letter-spacing: inherit; touch-action: manipulation; }
+  button, [role="button"], a, summary, label { -webkit-tap-highlight-color: transparent; }
+  button:not(:disabled), [role="button"] { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  h1, h2, h3, h4, b, strong { font-weight: 600; }
+  input[type="checkbox"] { accent-color: var(--accent); }
+  ::placeholder { color: var(--muted); opacity: 1; }
+}
+
+/* ─── 공통 부품 (React 쪽은 src/components/ui/kit.tsx) ─────── */
+@layer components {
+  /* 버튼 */
+  .bq-btn, .bq-outline, .bq-soft, .bq-btn-danger {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 50px; padding: 0 15px; border-radius: 4px;
+    font-size: 15px; font-weight: 600; text-align: center;
+    transition: opacity 0.12s;
+  }
+  .bq-btn { color: var(--on-accent); background: var(--accent); }
+  .bq-btn-danger { color: var(--on-accent); background: var(--danger); }
+  .bq-outline { border: 1px solid var(--line); }
+  .bq-soft { background: var(--wash); }
+  .bq-sm { min-height: 44px; font-size: 14px; padding: 0 11px; gap: 3px; }
+  .bq-btn:active, .bq-outline:active, .bq-soft:active, .bq-btn-danger:active, .bq-icon:active, .bq-link:active { opacity: 0.65; }
+  .bq-btn:disabled, .bq-btn-danger:disabled, .bq-soft:disabled { color: var(--muted); background: var(--wash); cursor: default; }
+  .bq-outline:disabled, .bq-icon:disabled, .bq-link:disabled { opacity: 0.45; cursor: default; }
+  .bq-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; }
+  .bq-link { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; font-size: 14px; font-weight: 600; color: var(--muted); }
+
+  /* 큰 숫자 */
+  .bq-big { font-size: 48px; line-height: 1.14; font-weight: 600; letter-spacing: -0.065em; }
+  .bq-big > i { font-style: normal; font-size: 0.46em; letter-spacing: -0.04em; margin-left: 4px; font-weight: 600; }
+
+  /* 목록 한 줄 */
+  .bq-item {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 72px; padding: 12px 0;
+    border-bottom: 1px solid var(--hair); text-align: left;
+  }
+  .bq-item:last-child { border-bottom: 0; }
+
+  /* 밑줄 탭 */
+  .bq-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+  .bq-tabs > button { position: relative; flex: 1; min-width: 44px; min-height: 48px; font-size: 15px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .bq-tabs > button[aria-selected="true"], .bq-tabs > button[aria-pressed="true"] { color: var(--accent); }
+  .bq-tabs > button[aria-selected="true"]::after, .bq-tabs > button[aria-pressed="true"]::after {
+    content: ""; position: absolute; inset: auto 0 -1px; height: 3px; background: currentColor;
+  }
+
+  /* 칸 나눈 고르기 */
+  .bq-segment { display: flex; flex: none; gap: 3px; padding: 3px; border-radius: 4px; background: var(--wash); }
+  .bq-segment > button { flex: 1; min-height: 44px; min-width: 44px; padding: 0 10px; font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .bq-segment > button[aria-pressed="true"] { background: var(--paper); color: var(--accent); border-radius: 3px; }
+
+  /* 입력칸 — 글자 16px (iOS가 입력할 때 화면을 확대하지 않게) */
+  .bq-input {
+    width: 100%; min-height: 48px; padding: 10px; border: 1px solid var(--line); border-radius: 3px;
+    background: transparent; color: var(--ink); font-size: 16px;
+  }
+  textarea.bq-input { line-height: 1.75; }
+  .bq-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 4px; background: var(--wash); color: var(--muted); }
+  .bq-search > input { flex: 1; min-width: 0; min-height: 48px; background: transparent; color: var(--ink); font-size: 16px; outline: none; }
+  .bq-search > input::-webkit-search-cancel-button { filter: grayscale(1); }
+  .bq-search:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* 진행 막대 */
+  .bq-track { display: block; height: 4px; overflow: hidden; background: var(--hair); }
+  .bq-track > i { display: block; height: 100%; background: var(--accent); }
+
+  /* 하루의 기록 세로선 */
+  .bq-event { position: relative; display: flex; align-items: stretch; gap: 13px; width: 100%; min-height: 60px; padding-bottom: 20px; text-align: left; }
+  .bq-event::before { content: ""; position: absolute; left: 11px; top: 24px; bottom: -3px; border-left: 1px solid var(--line); }
+  .bq-event:last-child::before { display: none; }
+
+  /* 아래에서 올라오는 창·전체 화면 창 */
+  .bq-sheet { animation: bq-enter 0.23s ease-out; }
+  .bq-appear { animation: bq-appear 0.3s ease-out; }
+}
+
+@keyframes bq-enter { from { transform: translateY(32px); opacity: 0.2; } }
+@keyframes bq-appear { from { opacity: 0; translate: 0 10px; } }
+
 /* 스크롤바 숨기기 유틸리티 */
 .scrollbar-hide::-webkit-scrollbar { display: none; }
 .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
-
-/* 픽셀아트 이미지 선명하게 렌더링 */
-.pixel-art { image-rendering: pixelated; image-rendering: crisp-edges; }
 
 /* 연결 지도 밤하늘의 반짝이는 먼지별 (움직임 줄이기 설정이면 멈춤) */
 @keyframes bq-twinkle {
@@ -59,5 +199,5 @@ body {
 }
 .bq-twinkle { animation: bq-twinkle 6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .bq-twinkle { animation: none; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

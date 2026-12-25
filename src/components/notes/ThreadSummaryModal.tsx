@@ -128,25 +128,22 @@ export function ThreadSummaryModal({ notes, tags, bookId, bookTitleById, onClose
     setAttempt((n) => n + 1);
   }
 
-  const center = "py-8 text-center text-sm text-gray-500 dark:text-gray-400";
+  const center = "py-[38px] text-center text-muted";
 
   return (
     <ShareTextSheet
-      title="✨ 핵심 요약"
-      label="핵심 요약 공유"
+      title="핵심 요약"
       text={enough ? (draft?.text ?? null) : null}
       locked={busy}
       hint="AI가 쓴 글이라 틀릴 수 있어요. 읽어 보고 고친 뒤 공유하세요."
-      left={enough && (draft || error) ? { label: draft ? "↻ 다시 만들기" : "↻ 다시 시도", onClick: redo } : undefined}
+      left={enough && (draft || error) ? { label: draft ? "다시 만들기" : "다시 시도", onClick: redo } : undefined}
       warning={askRedo ? "고친 내용이 사라져요. 한 번 더 누르면 새로 만들어요" : undefined}
       onEdit={edit}
       onClose={onClose}
     >
-      {journals > 0 && (
-        <p className="text-[13px] text-gray-600 dark:text-gray-300">📔 일기 {journals}개는 공유 글에 넣지 않아요</p>
-      )}
+      {journals > 0 && <p className="mb-2 text-[13px] text-muted">일기 {journals}개는 공유 글에 넣지 않아요</p>}
       {draft && (draft.result.used < total || draft.result.clipped) && (
-        <p className="text-[13px] text-gray-600 dark:text-gray-300">
+        <p className="mb-2 text-[13px] text-muted">
           {draft.result.used < total && `메모 ${total}개 중 ${draft.result.used}개로 요약했어요. `}
           {draft.result.clipped && "글이 길어서 긴 메모는 앞부분만 읽었어요"}
         </p>
@@ -155,12 +152,12 @@ export function ThreadSummaryModal({ notes, tags, bookId, bookTitleById, onClose
         <p className={center}>{total === 0 ? "일기만 있어서 요약할 메모가 없어요" : "메모가 짧아서 요약할 내용이 부족해요"}</p>
       )}
       {busy && (
-        <p role="status" className={`animate-pulse ${draft ? "text-sm text-gray-600 dark:text-gray-300" : center}`}>
+        <p role="status" className={`animate-pulse ${draft ? "text-[14px] text-muted" : center}`}>
           메모를 읽고 요약하는 중이에요…
         </p>
       )}
       {error && (
-        <p role="alert" className={`text-sm text-red-600 dark:text-red-400 ${draft ? "" : "py-6 text-center"}`}>
+        <p role="alert" className={`text-[14px] text-danger ${draft ? "" : "py-6 text-center"}`}>
           {error}
         </p>
       )}

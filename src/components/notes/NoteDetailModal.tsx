@@ -1,21 +1,29 @@
-// 이 파일이 하는 일: 메모 상세 — 본문([[링크]] 누르면 그 메모로 이동) + 연결된 메모(백링크) + 주변 지도
-// - 연결된 메모 = note_links로 연결된 메모 ∪ 본문에서 이 메모를 [[ ]]로 가리키는 메모
-//   각 항목에 "↗ 이 메모가 언급" / "↩ 이 메모를 언급" 표시
+// 이 파일이 하는 일: 메모 상세 — 본문([[링크]] 누르면 그 메모로 이동) + 수정·공유 + 연결된 생각(백링크) + 같은 태그 메모 + 주변 지도
+// - 연결된 생각 = note_links로 연결된 메모 ∪ 본문에서 이 메모를 [[ ]]로 가리키는 메모
+//   각 항목에 "이 메모가 언급"(언급함) / "이 메모를 언급"(언급됨) / 아직 note_links에 없으면 "연결 전" 표시
 // - 같은 태그 메모 = 태그가 겹치는 메모 (위 연결과 겹치면 뺀다)
 // - "공유"는 지금 보는 메모 하나를 공유한다 (ShareNoteButton. 일기에는 없다)
-// - 화면 안에서 이동한 기록을 쌓아 "← 뒤로"로 돌아간다
-// - MemoModal(z-50) 위, LinkPickerModal(z-60) 아래 → z-[55]
+// - 수정·삭제·책으로 옮기기는 넘겨받은 것만 보인다 (useNoteWindows가 넘긴다. 기록 탭은 보기·연결만). 일기는 기록 탭에서 고친다
+// - 화면 안에서 이동한 기록을 쌓아 "이전 메모"나 휴대폰 뒤로로 돌아간다
+// - 책 메모 창(z 50) 위, 메모 연결 창(z 60) 아래 → 기본 z 55
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { NoteRow } from "@/components/notes/NoteRow";
 import { NoteText } from "@/components/notes/NoteText";
+import { NoteToast } from "@/components/notes/NoteToast";
 import { ShareNoteButton } from "@/components/notes/ShareNoteButton";
 import { TagChips } from "@/components/notes/TagChips";
-import { friendlyNoteDate, noteOriginLabel, notesMentioning } from "@/lib/notes";
-import { bookTitleTag, noteTags, tagRelated } from "@/lib/tags";
-import { noteRef, plainNoteText, wikiRefs } from "@/lib/wikilinks";
+import { noteBookTag, noteTitle } from "@/components/notes/note-title";
+import { Icon } from "@/components/ui/Icon";
+import { MoreLink, RowButton, SectionHead, Sheet } from "@/components/ui/kit";
+import { useBackEntries } from "@/lib/back-stack";
+import { noteKind } from "@/lib/journal";
+import { positionLabel } from "@/lib/memo-position";
+import { friendlyNoteDate, notesMentioning } from "@/lib/notes";
+import { noteTags, tagRelated } from "@/lib/tags";
+import { noteRef, wikiRefs } from "@/lib/wikilinks";
 import type { ReadingNote } from "@/types/database";
-import { noteIcon } from "@/lib/journal";
 
 interface Props {
   noteId: string;
@@ -25,8 +33,16 @@ interface Props {
   refIndex: Map<string, ReadingNote>;
   bookTitleById: Map<string, string>;
   tagIndex?: Map<string, string[]>; // 같은 태그 메모 찾기 (useNoteGraph.tagIndex)
-  onLink: (noteId: string) => void; // 🔗 연결 화면 열기
+  taggingIds?: Set<string>; // 자동 태그를 만드는 중인 메모
+  onLink: (noteId: string) => void; // 연결 관리 화면 열기
   onClose: () => void;
+  onEdit?: (note: ReadingNote) => void;
+  onDelete?: (note: ReadingNote, last: boolean) => void; // last: 지우면 돌아갈 앞 메모가 없다
+  onMove?: (note: ReadingNote) => void; // 외부 메모를 책으로 옮기기
+  onOpenBook?: (bookId: string) => void; // 책 상세 열기
+  onTagClick?: (tag: string) => void; // 그 태그 메모 찾기
+  onBookTagClick?: (bookId: string) => void; // 그 책 메모만 보기
+  z?: number;
 }
 
 interface Related {
@@ -36,20 +52,49 @@ interface Related {
   mentionedHere: boolean; // 이 메모 본문이 상대를 [[ ]]로 가리킴
 }
 
-export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bookTitleById, tagIndex, onLink, onClose }: Props) {
-  const [history, setHistory] = useState<string[]>([noteId]);
-  const currentId = history[history.length - 1];
-  const note = noteById.get(currentId);
-  const [shareNotice, setShareNotice] = useState<{ noteId: string; message: string } | null>(null); // 복사했어요 등 (그 메모를 보는 동안만, 잠깐)
+function relationLabel(r: Related): string {
+  return [r.mentionedHere && "언급함", r.mentionsIt && "언급됨", r.linked ? "연결됨" : "연결 전"].filter(Boolean).join(" · ");
+}
+
+export function NoteDetailModal({
+  noteId,
+  notes,
+  linkMap,
+  noteById,
+  refIndex,
+  bookTitleById,
+  tagIndex,
+  taggingIds,
+  onLink,
+  onClose,
+  onEdit,
+  onDelete,
+  onMove,
+  onOpenBook,
+  onTagClick,
+  onBookTagClick,
+  z = 55,
+}: Props) {
+  const [visited, setVisited] = useState<string[]>([noteId]);
+  // 보는 중에 지운 메모는 건너뛰고 그 앞에 보던 메모로 돌아간다
+  const trail = visited.filter((id) => noteById.has(id));
+  const note = trail.length > 0 ? noteById.get(trail[trail.length - 1]) : undefined;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [notice, setNotice] = useState<{ noteId: string; message: string } | null>(null); // 복사했어요 등 (그 메모를 보는 동안만, 잠깐)
   useEffect(() => {
-    if (!shareNotice) return;
-    const t = setTimeout(() => setShareNotice(null), 2500);
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 2500);
     return () => clearTimeout(t);
-  }, [shareNotice]);
+  }, [notice]);
 
   function go(id: string) {
-    if (id !== currentId) setHistory((h) => [...h, id]);
+    if (id !== note?.id) setVisited([...trail, id]);
   }
+  function goBack() {
+    setVisited(trail.slice(0, -1));
+  }
+  // 휴대폰 뒤로: 이어진 메모를 따라왔으면 먼저 앞 메모로, 처음 메모에서는 창을 닫는다(Sheet)
+  useBackEntries(Math.max(0, trail.length - 1), goBack);
 
   const related = useMemo<Related[]>(() => {
     if (!note) return [];
@@ -80,155 +125,161 @@ export function NoteDetailModal({ noteId, notes, linkMap, noteById, refIndex, bo
       .filter((r): r is { note: ReadingNote; shared: string[] } => Boolean(r.note));
   }, [note, tagIndex, noteById, related]);
 
-  return (
-    <div
-      className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/30 dark:bg-black/50"
-      onClick={onClose}
-    >
-      <div
-        className="relative w-full sm:max-w-md max-h-[90dvh] bg-white dark:bg-[#242B24] rounded-t-3xl sm:rounded-2xl shadow-xl flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* 헤더 */}
-        <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-2 border-b border-gray-100 dark:border-gray-800">
-          <div className="flex items-center gap-2 min-w-0">
-            {history.length > 1 && (
-              <button
-                onClick={() => setHistory((h) => h.slice(0, -1))}
-                className="flex-shrink-0 text-xs px-2 py-1 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
-              >
-                ← 뒤로
-              </button>
-            )}
-            <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-              {note ? `${noteIcon(note)} ${noteOriginLabel(note, bookTitleById)}` : "메모"}
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            aria-label="닫기"
-            className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-lg flex-shrink-0"
-          >
-            ✕
+  if (!note) {
+    return (
+      <Sheet title="메모" variant="full" z={z} onClose={onClose}>
+        <div className="py-[38px] text-center">
+          <p className="text-muted">메모를 찾을 수 없어요</p>
+          <button type="button" onClick={onClose} className="bq-outline mt-5 min-w-28">
+            닫기
           </button>
         </div>
+      </Sheet>
+    );
+  }
 
-        {!note ? (
-          <p className="text-xs text-gray-400 text-center py-10">지워진 메모예요</p>
+  const kind = noteKind(note);
+  const bookId = kind === "book" ? note.book_id : null;
+  const position = positionLabel(note);
+  const canEdit = Boolean(onEdit) && kind !== "journal";
+  const canMove = Boolean(onMove) && kind === "external";
+  const canDelete = Boolean(onDelete) && kind !== "journal";
+  const canOpenBook = Boolean(onOpenBook) && Boolean(bookId) && bookTitleById.has(bookId!);
+  const hasMenu = canMove || canDelete || canOpenBook;
+
+  function pickMenu(run: () => void) {
+    setMenuOpen(false);
+    run();
+  }
+
+  return (
+    <Sheet title={noteTitle(note, bookTitleById)} variant="full" z={z} onClose={onClose}>
+      {/* 다른 메모로 옮겨 가면 key로 새로 그려 맨 위부터 읽게 한다 (공유 두 번 누르기 막기도 새로 센다) */}
+      <DetailTop key={note.id}>
+        {trail.length > 1 && (
+          <button type="button" onClick={goBack} className="bq-link -mt-2">
+            <Icon name="back" size={18} />
+            이전 메모
+          </button>
+        )}
+        <div className="flex min-h-11 items-center justify-between gap-2 text-[13px] text-muted">
+          <span>
+            {[friendlyNoteDate(note.created_at), position, kind === "book" && (note.is_public ? "공개" : "나만 보기")]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          {hasMenu && (
+            <button type="button" onClick={() => setMenuOpen(true)} aria-label="메모 관리" className="bq-icon -mr-2.5 text-ink">
+              <Icon name="more" />
+            </button>
+          )}
+        </div>
+
+        <p className="mt-2 whitespace-pre-wrap break-words text-[17px] leading-[1.8]">
+          <NoteText content={note.content} refIndex={refIndex} onOpen={go} />
+        </p>
+        <TagChips
+          bookTag={noteBookTag(note, bookTitleById) || undefined}
+          onBookTagClick={onBookTagClick && bookId ? () => onBookTagClick(bookId) : undefined}
+          tags={noteTags(note)}
+          onTagClick={onTagClick}
+          pending={taggingIds?.has(note.id)}
+          className="mt-4"
+        />
+
+        {kind === "journal" ? (
+          <p className="mt-5 text-[13px] text-muted">일기는 나만 볼 수 있어요. 고치거나 지우려면 기록 화면에서 그날을 열어 주세요.</p>
         ) : (
-          <div className="flex-1 overflow-y-auto px-4 py-3 scrollbar-hide flex flex-col gap-4">
-            {/* 본문 */}
-            <section>
-              <p className="text-[15px] leading-7 text-gray-800 dark:text-gray-100 whitespace-pre-wrap break-words">
-                <NoteText content={note.content} refIndex={refIndex} onOpen={go} />
-              </p>
-              <TagChips
-                bookTag={note.source === "book" && note.book_id ? bookTitleTag(bookTitleById.get(note.book_id)) : undefined}
-                tags={noteTags(note)}
-                className="mt-2"
+          <div className="mt-6 flex gap-2">
+            {canEdit && (
+              <button type="button" onClick={() => onEdit!(note)} className="bq-outline flex-1">
+                <Icon name="record" size={18} />
+                수정
+              </button>
+            )}
+            <ShareNoteButton
+              note={note}
+              bookTitleById={bookTitleById}
+              onNotice={(message) => setNotice({ noteId: note.id, message })}
+              className="bq-outline flex-1"
+            />
+          </div>
+        )}
+
+        {/* 연결된 생각 (직접 연결 + 서로 언급) */}
+        <section className="mt-7 border-t border-line">
+          <SectionHead title="연결된 생각" count={related.length}>
+            <MoreLink onClick={() => onLink(note.id)}>연결 관리</MoreLink>
+          </SectionHead>
+          {related.length === 0 ? (
+            <p className="pb-5 leading-[1.75] text-muted">
+              아직 없어요. 메모를 쓸 때 [[ 를 치거나 “연결 관리”에서 다른 메모와 이어 보세요.
+            </p>
+          ) : (
+            related.map((r) => (
+              <NoteRow key={r.note.id} note={r.note} bookTitleById={bookTitleById} refIndex={refIndex} onOpen={go} hint={relationLabel(r)} />
+            ))
+          )}
+        </section>
+
+        {/* 같은 태그 메모 (저장하지 않고 태그로 계산한다) */}
+        {sameTag.length > 0 && (
+          <section className="border-t border-line">
+            <SectionHead title="같은 태그 메모" count={sameTag.length} />
+            {sameTag.map((r) => (
+              <NoteRow
+                key={r.note.id}
+                note={r.note}
+                bookTitleById={bookTitleById}
+                refIndex={refIndex}
+                onOpen={go}
+                hint={<span className="text-[14px] text-accent">{r.shared.map((t) => `#${t}`).join(" ")}</span>}
               />
-              <div className="flex items-center justify-between mt-2">
-                <span className="text-xs text-gray-500 dark:text-gray-400">{friendlyNoteDate(note.created_at)}</span>
-                <div className="flex items-center gap-0.5 -mr-2.5">
-                  <ShareNoteButton
-                    key={note.id} // 다른 메모로 이동하면 두 번 누르기 막기를 새로 센다
-                    note={note}
-                    bookTitleById={bookTitleById}
-                    onNotice={(message) => setShareNotice({ noteId: note.id, message })}
-                  />
-                  <button
-                    onClick={() => onLink(note.id)}
-                    className="min-h-9 text-[13px] font-medium px-2.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
-                  >
-                    🔗 연결 추가·해제
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            {/* 주변 지도 */}
-            {related.length > 0 && (
-              <LocalGraph center={note} linkMap={linkMap} noteById={noteById} related={related} onOpen={go} />
-            )}
-
-            {/* 연결된 메모 (백링크) */}
-            <section>
-              <p className="text-[11px] font-medium text-[#3D5A3E] dark:text-[#6BA368] mb-1.5">
-                🔗 연결된 메모 {related.length}
-              </p>
-              {related.length === 0 ? (
-                <p className="text-xs text-gray-400 dark:text-gray-500 leading-relaxed">
-                  아직 없어요. 메모를 쓸 때 <b>[[</b> 를 치거나 위의 🔗 버튼으로 다른 메모와 이어 보세요.
-                </p>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  {related.map(({ note: n, linked, mentionsIt, mentionedHere }) => (
-                    <button
-                      key={n.id}
-                      onClick={() => go(n.id)}
-                      className="text-left rounded-xl px-3 py-2 bg-gray-50 dark:bg-[#1A1F1A] hover:bg-[#5B8C5A]/10 transition-colors"
-                    >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] text-gray-400 dark:text-gray-500 truncate">
-                          {noteIcon(n)} {noteOriginLabel(n, bookTitleById)}
-                        </span>
-                        <span className="flex-shrink-0 text-[10px] text-[#3D5A3E] dark:text-[#6BA368]">
-                          {mentionedHere && "↗ 언급함 "}
-                          {mentionsIt && "↩ 언급됨 "}
-                          {!linked && "· 연결 전"}
-                        </span>
-                      </span>
-                      <span className="text-xs text-gray-700 dark:text-gray-300 mt-0.5 line-clamp-2 break-words">
-                        {plainNoteText(n.content)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* 같은 태그 메모 (자동 연결) */}
-            {sameTag.length > 0 && (
-              <section>
-                <p className="text-xs font-semibold text-[#8A6420] dark:text-[#E0B868] mb-1.5">🏷 같은 태그 메모 {sameTag.length}</p>
-                <div className="flex flex-col gap-1.5">
-                  {sameTag.map(({ note: n, shared }) => (
-                    <button
-                      key={n.id}
-                      onClick={() => go(n.id)}
-                      className="text-left rounded-xl px-3 py-2 bg-[#C4933F]/[0.07] dark:bg-[#C4933F]/10 hover:bg-[#C4933F]/15 transition-colors"
-                    >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                          {noteIcon(n)} {noteOriginLabel(n, bookTitleById)}
-                        </span>
-                        <span className="flex-shrink-0 text-[11px] text-[#8A6420] dark:text-[#E0B868]">
-                          {shared.map((t) => `#${t}`).join(" ")}
-                        </span>
-                      </span>
-                      <span className="text-[13px] leading-5 text-gray-700 dark:text-gray-300 mt-0.5 line-clamp-2 break-words">
-                        {plainNoteText(n.content)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-          </div>
+            ))}
+          </section>
         )}
 
-        {/* 공유 안내 — 긴 메모를 스크롤한 상태에서도 보이게 창 아래에 띄운다 */}
-        {note && shareNotice?.noteId === note.id && (
-          <div
-            role="status"
-            className="absolute bottom-4 left-1/2 -translate-x-1/2 w-max max-w-[90%] bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-800 text-xs px-4 py-2 rounded-full shadow-lg"
-          >
-            {shareNotice.message}
-          </div>
+        {related.length > 0 && (
+          <section className="border-t border-line">
+            <SectionHead title="주변 지도" />
+            <LocalGraph center={note} linkMap={linkMap} noteById={noteById} related={related} onOpen={go} />
+          </section>
         )}
-      </div>
-    </div>
+      </DetailTop>
+
+      {menuOpen && (
+        <Sheet title="메모 관리" z={z + 5} onClose={() => setMenuOpen(false)}>
+          {canMove && (
+            <RowButton
+              icon="move"
+              title="책으로 옮기기"
+              sub="쓴 날짜·태그·연결은 그대로 남아요"
+              onClick={() => pickMenu(() => onMove!(note))}
+            />
+          )}
+          {canOpenBook && <RowButton icon="book" title="이 책 보기" onClick={() => pickMenu(() => onOpenBook!(bookId!))} />}
+          {canDelete && (
+            <RowButton
+              icon="trash"
+              title={<span className="text-danger">메모 삭제</span>}
+              onClick={() => pickMenu(() => onDelete!(note, trail.every((id) => id === note.id)))}
+            />
+          )}
+        </Sheet>
+      )}
+
+      {notice?.noteId === note.id && <NoteToast>{notice.message}</NoteToast>}
+    </Sheet>
   );
+}
+
+/** 새로 그려질 때 창을 맨 위로 올린다 */
+function DetailTop({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.closest('[role="dialog"]')?.scrollTo({ top: 0 });
+  }, []);
+  return <div ref={ref}>{children}</div>;
 }
 
 // ─── 주변 지도: 가운데 = 이 메모, 안쪽 원 = 연결된 메모, 바깥 원 = 그 메모들과 연결된 메모 ───
@@ -237,9 +288,10 @@ const R1 = 62;
 const R2 = 100;
 const MAX_HOP2 = 24;
 
+// 책 메모 = 검은 점, 외부 메모 = 금색 점, 일기 = 회색 점
 function nodeFill(n: ReadingNote) {
-  if (n.source === "journal") return "fill-[#7C8FD0] dark:fill-[#A9B8F0]";
-  return n.source === "external" ? "fill-[#D4823A]" : "fill-[#5B8C5A] dark:fill-[#6BA368]";
+  if (n.source === "journal") return "fill-bar";
+  return n.source === "external" ? "fill-gold" : "fill-ink";
 }
 
 function LocalGraph({
@@ -291,8 +343,8 @@ function LocalGraph({
   }, [center.id, related, linkMap, noteById]);
 
   return (
-    <section className="rounded-xl bg-gray-50 dark:bg-[#1A1F1A]">
-      <svg viewBox="-120 -112 240 224" className="block w-full h-[190px]" role="img" aria-label="이 메모 주변의 연결 지도">
+    <div className="pb-2">
+      <svg viewBox="-120 -112 240 224" className="block h-[260px] w-full" role="img" aria-label="이 메모 주변의 연결 지도">
         {edges.map((e, i) => (
           <line
             key={i}
@@ -300,27 +352,25 @@ function LocalGraph({
             y1={e.a.y}
             x2={e.b.x}
             y2={e.b.y}
-            strokeWidth={e.outer ? 0.8 : 1.4}
-            className={e.outer ? "stroke-gray-300 dark:stroke-gray-600" : "stroke-[#3D5A3E] dark:stroke-[#6BA368]"}
+            strokeWidth={e.outer ? 0.8 : 1.2}
+            className={e.outer ? "stroke-line" : "stroke-muted"}
           />
         ))}
         {hop2.map((n) => (
           <g key={n.note.id} onClick={() => onOpen(n.note.id)} className="cursor-pointer" opacity={0.55}>
-            <circle cx={n.x} cy={n.y} r={12} fill="transparent" />
+            <circle cx={n.x} cy={n.y} r={14} fill="transparent" />
             <circle cx={n.x} cy={n.y} r={4} className={nodeFill(n.note)} />
           </g>
         ))}
         {hop1.map((n) => (
           <g key={n.note.id} onClick={() => onOpen(n.note.id)} className="cursor-pointer">
-            <circle cx={n.x} cy={n.y} r={14} fill="transparent" />
-            <circle cx={n.x} cy={n.y} r={7} className={`${nodeFill(n.note)} stroke-white dark:stroke-[#1A1F1A]`} strokeWidth={1.5} />
+            <circle cx={n.x} cy={n.y} r={19} fill="transparent" />
+            <circle cx={n.x} cy={n.y} r={7} className={`${nodeFill(n.note)} stroke-paper`} strokeWidth={1.5} />
           </g>
         ))}
-        <circle cx={0} cy={0} r={11} className={`${nodeFill(center)} stroke-[#C4933F]`} strokeWidth={2.5} />
+        <circle cx={0} cy={0} r={11} className={`${nodeFill(center)} stroke-accent`} strokeWidth={3} />
       </svg>
-      <p className="text-[10px] text-gray-400 dark:text-gray-500 text-center pb-1.5">
-        가운데가 이 메모 · 점을 누르면 그 메모로 이동
-      </p>
-    </section>
+      <p className="text-center text-[13px] text-muted">가운데가 이 메모예요. 점을 누르면 그 메모로 가요.</p>
+    </div>
   );
 }

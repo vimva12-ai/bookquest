@@ -7,8 +7,8 @@ interface Props {
   size?: number;
 }
 
-// 미장착 슬롯용 SVG 플레이스홀더 (회색)
-const EMPTY_COLOR = "#C8D0C8";
+// 미장착 슬롯용 SVG 플레이스홀더. 색은 감싸는 요소의 text-bar를 따라가서 밝은·어두운 화면 모두에서 보인다
+const EMPTY_COLOR = "currentColor";
 
 type PlaceholderFn = () => React.ReactElement;
 
@@ -59,37 +59,28 @@ const SLOT_PLACEHOLDERS: Record<string, PlaceholderFn> = {
   ),
 };
 
+// 그림 옆에는 항상 부위 이름 글자가 있으므로 alt는 비워 둔다 (화면 읽기 프로그램이 같은 말을 두 번 읽지 않게)
 export function EquipmentIcon({ slotId, tier, size = 32 }: Props) {
+  const box = { width: size, height: size };
+
   if (tier) {
     // 장착 중: 32×32 도트 아이콘 (size는 32의 정수배일 때 가장 선명하다)
-    const src = `/assets/sprites/icons/${slotId}_${tier}.png`;
     return (
-      <div style={{ width: size, height: size, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={src}
-          alt={`${slotId} ${tier}`}
-          style={{
-            width: size,
-            height: size,
-            imageRendering: size % 32 === 0 ? "pixelated" : "auto",
-            objectFit: "contain",
-          }}
-          draggable={false}
-        />
-      </div>
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={`/assets/sprites/icons/${slotId}_${tier}.png`}
+        alt=""
+        className="block flex-none object-contain"
+        style={{ ...box, imageRendering: size % 32 === 0 ? "pixelated" : "auto" }}
+        draggable={false}
+      />
     );
   }
 
   // 미장착: SVG 플레이스홀더
-  const placeholder = SLOT_PLACEHOLDERS[slotId];
-  if (!placeholder) {
-    return <span style={{ fontSize: size, lineHeight: 1 }}>⚙️</span>;
-  }
-
   return (
-    <div style={{ width: size, height: size, flexShrink: 0 }}>
-      {placeholder()}
-    </div>
+    <span aria-hidden="true" className="block flex-none text-bar" style={box}>
+      {SLOT_PLACEHOLDERS[slotId]?.()}
+    </span>
   );
 }

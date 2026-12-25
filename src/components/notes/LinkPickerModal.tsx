@@ -1,12 +1,14 @@
-// 이 파일이 하는 일: 메모 하나를 다른 메모(책 메모·외부 메모·일기)와 연결/해제하는 선택 모달
-// MemoModal(z-50) 위에 뜨므로 z-[60]
+// 이 파일이 하는 일: 메모 하나를 다른 메모(책 메모·외부 메모·일기)와 연결/해제하는 선택 창
+// 메모 상세(z 55) 위에 뜨므로 기본 z 60
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { Icon } from "@/components/ui/Icon";
+import { Empty, Sheet, Tabs } from "@/components/ui/kit";
 import type { ReadingNote } from "@/types/database";
 import { noteOriginLabel } from "@/lib/notes";
 import { plainNoteText } from "@/lib/wikilinks";
-import { noteIcon, noteKind, type NoteKind } from "@/lib/journal";
+import { noteKind, type NoteKind } from "@/lib/journal";
 
 type Filter = "all" | NoteKind;
 
@@ -17,19 +19,23 @@ interface Props {
   linkedIds: Set<string>;             // sourceNote와 이미 연결된 메모 id
   onToggle: (targetId: string, currentlyLinked: boolean) => Promise<void>;
   onClose: () => void;
+  z?: number;
 }
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "전체" },
-  { id: "book", label: "📖 책 메모" },
-  { id: "external", label: "📥 외부 메모" },
-  { id: "journal", label: "📔 일기" },
+  { id: "book", label: "책 메모" },
+  { id: "external", label: "외부" },
+  { id: "journal", label: "일기" },
 ];
+const PAGE = 50; // 메모가 아주 많아도 느려지지 않게 나눠 보여 준다
 
-export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, onToggle, onClose }: Props) {
+export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, onToggle, onClose, z = 60 }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const busyRef = useRef(false); // 화면이 다시 그려지기 전에 연달아 눌러도 한 번만 보낸다 (state는 그때까지 옛 값이라 막지 못한다)
+  const [limit, setLimit] = useState(PAGE);
 
   const candidates = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -46,107 +52,77 @@ export function LinkPickerModal({ sourceNote, notes, bookTitleById, linkedIds, o
   }, [notes, sourceNote.id, filter, query, bookTitleById, linkedIds]);
 
   async function handleToggle(targetId: string) {
-    if (busyId) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusyId(targetId);
     try {
       await onToggle(targetId, linkedIds.has(targetId));
     } finally {
+      busyRef.current = false;
       setBusyId(null);
     }
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/30 dark:bg-black/50"
-      onClick={onClose}
-    >
-      <div
-        className="w-full sm:max-w-md max-h-[85vh] bg-white dark:bg-[#242B24] rounded-t-2xl sm:rounded-2xl shadow-xl flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* 헤더 */}
-        <div className="flex items-start justify-between px-4 pt-4 pb-2 border-b border-gray-100 dark:border-gray-800">
-          <div className="min-w-0">
-            <h2 className="font-bold text-gray-800 dark:text-gray-100 text-sm">🔗 메모 연결</h2>
-            <p className="text-xs text-gray-400 dark:text-gray-500 line-clamp-2 break-words">
-              {plainNoteText(sourceNote.content)}
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-lg flex-shrink-0 ml-2"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* 검색 + 필터 */}
-        <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-800 flex flex-col gap-2">
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="내용이나 책 제목으로 찾기"
-            className="w-full text-sm bg-gray-50 dark:bg-[#1A1F1A] rounded-xl px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#5B8C5A] text-gray-800 dark:text-gray-200 placeholder:text-gray-300 dark:placeholder:text-gray-600"
-          />
-          <div className="flex flex-wrap gap-1.5">
-            {FILTERS.map((f) => (
-              <button
-                key={f.id}
-                onClick={() => setFilter(f.id)}
-                className={`text-[11px] px-2.5 py-1 rounded-full transition-colors ${
-                  filter === f.id
-                    ? "bg-[#3D5A3E] text-white dark:bg-[#6BA368] dark:text-[#1A1F1A]"
-                    : "bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400"
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* 후보 목록 */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 scrollbar-hide">
-          {candidates.length === 0 ? (
-            <p className="text-xs text-gray-400 text-center py-6">연결할 메모가 없습니다</p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {candidates.map((n) => {
-                const linked = linkedIds.has(n.id);
-                return (
-                  <button
-                    key={n.id}
-                    onClick={() => handleToggle(n.id)}
-                    disabled={busyId !== null}
-                    className={`text-left rounded-xl px-3 py-2.5 border transition-colors disabled:opacity-60 ${
-                      linked
-                        ? "border-[#5B8C5A] bg-[#5B8C5A]/10 dark:bg-[#5B8C5A]/15"
-                        : "border-transparent bg-gray-50 dark:bg-[#1A1F1A] hover:border-gray-200 dark:hover:border-gray-700"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] text-gray-400 dark:text-gray-500 truncate">
-                        {noteIcon(n)} {noteOriginLabel(n, bookTitleById)}
-                      </span>
-                      <span
-                        className={`text-[10px] flex-shrink-0 font-medium ${
-                          linked ? "text-[#3D5A3E] dark:text-[#6BA368]" : "text-gray-400"
-                        }`}
-                      >
-                        {busyId === n.id ? "..." : linked ? "✓ 연결됨" : "+ 연결"}
-                      </span>
-                    </div>
-                    <p className="text-xs text-gray-700 dark:text-gray-300 mt-1 line-clamp-2 break-words">
-                      {plainNoteText(n.content)}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+    <Sheet title="메모 연결" variant="full" z={z} onClose={onClose}>
+      <p className="line-clamp-2 break-words text-[14px] text-muted">{plainNoteText(sourceNote.content)}</p>
+      <div className="bq-search mt-4">
+        <Icon name="search" size={19} />
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setLimit(PAGE);
+          }}
+          placeholder="내용이나 책 제목으로 찾기"
+          aria-label="이을 메모 찾기"
+        />
       </div>
-    </div>
+      <Tabs
+        className="mt-2"
+        label="메모 종류"
+        options={FILTERS}
+        value={filter}
+        onChange={(f) => {
+          setFilter(f);
+          setLimit(PAGE);
+        }}
+      />
+
+      {candidates.length === 0 ? (
+        <Empty>이을 메모가 없어요</Empty>
+      ) : (
+        <>
+          {candidates.slice(0, limit).map((n) => {
+            const linked = linkedIds.has(n.id);
+            return (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => handleToggle(n.id)}
+                disabled={busyId !== null}
+                aria-pressed={linked}
+                className="block w-full border-b border-hair py-3.5 text-left last:border-b-0"
+              >
+                <span className="flex items-center justify-between gap-3 text-[13px]">
+                  <span className="min-w-0 truncate text-muted">{noteOriginLabel(n, bookTitleById)}</span>
+                  <span className={`flex flex-none items-center gap-1 font-semibold ${linked ? "text-accent" : "text-muted"}`}>
+                    <Icon name={linked ? "check" : "plus"} size={16} />
+                    {busyId === n.id ? "바꾸는 중…" : linked ? "연결됨" : "연결"}
+                  </span>
+                </span>
+                <span className="mt-1.5 line-clamp-2 break-words text-[16px] leading-[1.7]">{plainNoteText(n.content)}</span>
+              </button>
+            );
+          })}
+          {candidates.length > limit && (
+            <button type="button" onClick={() => setLimit((v) => v + PAGE)} className="bq-outline mt-4 w-full">
+              더 보기 ({candidates.length - limit}개 남음)
+            </button>
+          )}
+        </>
+      )}
+    </Sheet>
   );
 }

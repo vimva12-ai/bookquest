@@ -85,6 +85,9 @@ export const TIER_COLOR: Record<EquipmentTier, string> = Object.fromEntries(
   EQUIPMENT_TIERS.map((t) => [t.id, t.color])
 ) as Record<EquipmentTier, string>;
 
+/** 등급 순서 (0부터). 장비가 없으면 -1 — 등급은 순서대로만 살 수 있어서 +1이 다음에 살 수 있는 등급이다 */
+export const tierIndex = (tier: EquipmentTier | null) => EQUIPMENT_TIERS.findIndex((t) => t.id === tier);
+
 // ─── 장비 부위 ──────────────────────────────────────────
 
 export const EQUIPMENT_SLOTS: Array<{ id: EquipmentSlot; label: string; icon: string }> = [

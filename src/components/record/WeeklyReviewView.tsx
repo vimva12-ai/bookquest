@@ -1,19 +1,25 @@
-// 이 파일이 하는 일: 주간 회고 — 한 주(월~일) 숫자 요약 + AI가 쓴 회고 (만들기 버튼을 눌렀을 때만 AI를 부른다)
+// 이 파일이 하는 일: 주간 회고 — 한 주(월~일) 쪽수·요일 막대·숫자 요약·기분 흐름 + AI가 쓴 회고 (만들기 버튼을 눌렀을 때만 AI를 부른다)
 // - 숫자 요약은 화면에서 바로 계산 (AI·비용 없음, buildWeekFacts)
 // - AI 회고는 /api/review/weekly가 만들어 weekly_reviews에 저장 → 다시 볼 때는 DB에서 읽기만 한다
 // - 같은 주 다시 만들기는 30분 뒤부터, 하루 6번까지 (서버가 확인).
-// - "일기 본문도 보내기"는 계정 설정(users.journal_ai)이라 다른 기기에도 똑같이 적용된다. 끄면 기분·숫자만 보낸다
+// - "일기 본문도 보내기"는 계정 설정(users.journal_ai)이라 다른 기기에도 똑같이 적용된다. 끄면 기분·숫자만 보낸다.
+//   무엇을 보내는지 먼저 알고 누르도록 만들기 버튼보다 위에 둔다
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { toLocalDateStr } from "@/lib/date";
 import { addDaysStr, moodInfo, noteDate, parseLocalDate, weekLabel, weekStartOf } from "@/lib/journal";
+import { DOW_MON_FIRST } from "@/lib/reading/periods";
 import { buildWeekFacts, hasEnoughForReview, weekDates } from "@/lib/record/weekly";
+import { StepNav } from "@/components/record/DateNav";
+import { MiniBars } from "@/components/record/MiniBars";
+import { MoodFace } from "@/components/record/MoodFace";
+import { StatRow } from "@/components/record/StatRow";
+import { SectionHead } from "@/components/ui/kit";
 import type { Book, ReadingLog, ReadingNote, WeeklyReview } from "@/types/database";
 
 const COOLDOWN_MS = 30 * 60_000;
-const DOW_MON_FIRST = ["월", "화", "수", "목", "금", "토", "일"];
 
 /** 같은 주를 다시 만들 수 있을 때까지 남은 분 (0이면 지금 가능). 버튼을 누를 때만 부른다 */
 function cooldownLeftMin(updatedAt: string): number {
@@ -91,6 +97,7 @@ export function WeeklyReviewView({ userId, today, notes, logs, books, bookTitleB
   const enough = hasEnoughForReview(facts);
   const isCurrent = weekStart === thisWeek;
   const dates = weekDates(weekStart);
+  const pagesOn = (d: string) => logs.reduce((sum, l) => (l.date === d && l.pages_read > 0 ? sum + l.pages_read : sum), 0);
 
   function move(delta: number) {
     const next = addDaysStr(weekStart, delta * 7);
@@ -131,182 +138,239 @@ export function WeeklyReviewView({ userId, today, notes, logs, books, bookTitleB
     }
   }
 
-  const navBtn =
-    "w-10 h-10 rounded-full flex items-center justify-center text-lg text-gray-600 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30 disabled:hover:bg-transparent";
-  const stat = (icon: string, value: string, label: string) => (
-    <div className="rounded-xl bg-[#FAF8F4] dark:bg-[#1A1F1A] px-3 py-2.5">
-      <p className="text-[15px] font-bold text-gray-800 dark:text-gray-100">
-        {icon} {value}
-      </p>
-      <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">{label}</p>
-    </div>
-  );
+  const name = isCurrent ? "이번 주" : weekStart === addDaysStr(thisWeek, -7) ? "지난주" : null;
+  const range = weekLabel(weekStart, today);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div>
       {/* 주 이동 */}
-      <div className="flex items-center justify-between bg-white dark:bg-[#242B24] rounded-2xl px-1.5 py-1.5 shadow-sm">
-        <button onClick={() => move(-1)} disabled={weekStart <= firstWeek} className={navBtn} aria-label="지난주">
-          ‹
-        </button>
-        <div className="text-center">
-          <p className="text-[15px] font-bold text-gray-800 dark:text-gray-100">
-            {isCurrent ? "이번 주" : weekStart === addDaysStr(thisWeek, -7) ? "지난주" : weekLabel(weekStart, today)}
-          </p>
-          <p className="text-[11px] text-gray-500 dark:text-gray-400">
-            {weekLabel(weekStart, today)}
-            {isCurrent && " · 진행 중"}
-          </p>
-        </div>
-        <button onClick={() => move(1)} disabled={isCurrent} className={navBtn} aria-label="다음 주">
-          ›
-        </button>
+      <div className="py-2.5">
+        <StepNav
+          prevLabel="이전 주"
+          nextLabel="다음 주"
+          onPrev={() => move(-1)}
+          onNext={() => move(1)}
+          prevDisabled={weekStart <= firstWeek}
+          nextDisabled={isCurrent}
+        >
+          <p className="font-semibold">{name ?? range}</p>
+          {name && (
+            <p className="text-[13px] text-muted">
+              {range}
+              {isCurrent && " · 진행 중"}
+            </p>
+          )}
+        </StepNav>
+        {!isCurrent && (
+          <button
+            type="button"
+            onClick={() => {
+              setPicked(null);
+              setError("");
+            }}
+            className="bq-link mx-auto flex justify-center text-accent"
+          >
+            이번 주로 돌아가기
+          </button>
+        )}
       </div>
 
-      {/* 숫자 요약 */}
-      <section className="bg-white dark:bg-[#242B24] rounded-2xl p-4 shadow-sm">
-        <h2 className="text-[14px] font-bold text-gray-800 dark:text-gray-100">📊 이 주의 기록</h2>
-        <div className="mt-2.5 grid grid-cols-2 gap-2">
-          {stat("📖", `${facts.pages}쪽`, `${facts.readingDays}일 읽음`)}
-          {stat("🎉", `${facts.completed.length}권`, "완독")}
-          {stat("📔", `${facts.journalDays}일`, "일기 쓴 날")}
-          {stat("📝", `${facts.memoCount}개`, "메모")}
-        </div>
-
-        <p className="mt-3.5 text-[12px] font-medium text-gray-600 dark:text-gray-300">
-          기분 흐름{facts.moodAvg !== null && <span className="text-gray-500 dark:text-gray-400 font-normal"> · 평균 {facts.moodAvg}</span>}
+      {/* 쪽수 + 요일 막대 */}
+      <section className="border-t-2 border-ink pt-5">
+        <p className="text-[14px] text-muted">{isCurrent ? "이번 주에 읽었어요" : "이 주에 읽었어요"}</p>
+        <p className="bq-big">
+          {facts.pages.toLocaleString()}
+          <i>쪽</i>
         </p>
-        <div className="mt-1.5 grid grid-cols-7 gap-1">
+        <div className="mt-4">
+          <MiniBars
+            height={76}
+            bars={dates.map((d, i) => {
+              const pages = pagesOn(d);
+              return {
+                key: d,
+                label: DOW_MON_FIRST[i],
+                value: pages,
+                ariaLabel: `${DOW_MON_FIRST[i]}요일 ${pages}쪽, 그날 기록 보기`,
+                on: d === today,
+                future: d > today,
+                onClick: () => onOpenDay(d),
+              };
+            })}
+          />
+        </div>
+        <StatRow
+          className="mt-5"
+          items={[
+            { label: "읽은 날", value: facts.readingDays, unit: "일" },
+            { label: "완독", value: facts.completed.length, unit: "권" },
+            { label: "일기", value: facts.journalDays, unit: "일" },
+            { label: "메모", value: facts.memoCount, unit: "개" },
+          ]}
+        />
+        {facts.books.length > 0 && (
+          <p className="mt-3 leading-[1.75]">
+            {facts.books.slice(0, 3).map((b) => `${b.title} ${b.pages.toLocaleString()}쪽`).join(" · ")}
+            {facts.books.length > 3 && ` 외 ${facts.books.length - 3}권`}
+          </p>
+        )}
+        {facts.completed.length > 0 && (
+          <p className="mt-1 leading-[1.75]">완독 {facts.completed.map((t) => `「${t}」`).join(" ")}</p>
+        )}
+        {facts.topTags.length > 0 && (
+          <p className="mt-1 flex flex-wrap gap-x-3 text-[14px] leading-[1.75] text-accent">
+            {facts.topTags.map((t) => (
+              <span key={t}>#{t}</span>
+            ))}
+          </p>
+        )}
+      </section>
+
+      {/* 기분 흐름 */}
+      <section className="mt-6 border-t border-line pb-4">
+        <SectionHead title="기분 흐름">
+          {facts.moodAvg !== null && <span className="flex-none text-[14px] text-muted">평균 {facts.moodAvg} / 5</span>}
+        </SectionHead>
+        <div className="grid grid-cols-7">
           {dates.map((d, i) => {
             const mood = moodInfo(facts.moods[i]);
-            const future = d > today;
             return (
               <button
                 key={d}
-                disabled={future}
+                type="button"
+                disabled={d > today}
                 onClick={() => onOpenDay(d)}
-                className={`h-14 rounded-xl flex flex-col items-center justify-center gap-1 ${future ? "opacity-35" : "hover:bg-black/[0.04] dark:hover:bg-white/5"}`}
-                style={mood ? { background: `${mood.color}2E` } : undefined}
-                aria-label={`${DOW_MON_FIRST[i]}요일${mood ? ` 기분 ${mood.label}` : ""}`}
+                aria-label={`${DOW_MON_FIRST[i]}요일 ${mood ? `기분 ${mood.label}` : "기분 없음"}, 그날 기록 보기`}
+                className="flex min-h-[62px] flex-col items-center justify-center gap-1 text-[13px] text-muted disabled:opacity-35"
               >
-                <span className="text-[17px] leading-none">{mood ? mood.emoji : <span className="text-gray-300 dark:text-gray-600">·</span>}</span>
-                <span className={`text-[11px] ${d === today ? "font-bold text-[#3D5A3E] dark:text-[#6BA368]" : "text-gray-500 dark:text-gray-400"}`}>
-                  {DOW_MON_FIRST[i]}
-                </span>
+                {mood ? (
+                  <span className="text-ink">
+                    <MoodFace mood={mood.value} size={28} />
+                  </span>
+                ) : (
+                  <span aria-hidden="true" className="grid size-7 place-items-center">
+                    <span className="h-px w-3 bg-bar" />
+                  </span>
+                )}
+                <span className={d === today ? "font-semibold text-accent" : ""}>{DOW_MON_FIRST[i]}</span>
               </button>
             );
           })}
         </div>
-
-        {facts.books.length > 0 && (
-          <p className="mt-3 text-[13px] text-gray-700 dark:text-gray-300">
-            📚 {facts.books.slice(0, 3).map((b) => `${b.title} ${b.pages}쪽`).join(" · ")}
-            {facts.books.length > 3 && ` 외 ${facts.books.length - 3}권`}
-          </p>
-        )}
-        {facts.topTags.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {facts.topTags.map((t) => (
-              <span key={t} className="text-xs px-2.5 py-1 rounded-full bg-[#C4933F]/12 text-[#8A6420] dark:bg-[#C4933F]/20 dark:text-[#E0B868]">
-                #{t}
-              </span>
-            ))}
-          </div>
-        )}
       </section>
 
       {/* AI 회고 */}
-      <section className="rounded-2xl p-4 bg-gradient-to-br from-[#EEF0FA] to-[#F7F3EA] dark:from-[#22263A] dark:to-[#1F2A22] border border-[#DCE0F2] dark:border-[#343B55]">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[14px] font-bold text-[#3E4C88] dark:text-[#C3CDF5]">✨ AI 주간 회고</h2>
+      <section className="border-t-2 border-ink">
+        <SectionHead title="AI 주간 회고">
           {review && (
-            <span className="text-[11px] text-gray-500 dark:text-gray-400">
+            <span className="flex-none text-[13px] text-muted">
               {(() => {
                 const d = new Date(review.updated_at);
                 return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")} 작성`;
               })()}
             </span>
           )}
-        </div>
+        </SectionHead>
 
         {review ? (
-          <div className="mt-2.5 flex flex-col gap-3">
-            <p className="text-[15px] leading-7 text-gray-800 dark:text-gray-100">{review.content.summary}</p>
+          <div className="flex flex-col gap-4 text-[16px] leading-[1.75]">
+            <p>{review.content.summary}</p>
             {review.content.highlights.length > 0 && (
-              <ul className="flex flex-col gap-1.5">
+              <ul className="border-t border-hair">
                 {review.content.highlights.map((h, i) => (
-                  <li key={i} className="flex gap-2 text-[14px] leading-6 text-gray-700 dark:text-gray-200">
-                    <span className="flex-shrink-0 text-[#6B7BC0] dark:text-[#A9B8F0]">✦</span>
-                    <span>
-                      {h.date && (
-                        <button
-                          onClick={() => onOpenDay(h.date!)}
-                          className="mr-1 text-xs font-medium text-[#4A5A9A] dark:text-[#B5C2F2] underline-offset-2 hover:underline"
-                        >
-                          {DOW_MON_FIRST[(parseLocalDate(h.date).getDay() + 6) % 7]}
-                        </button>
-                      )}
-                      {h.text}
-                    </span>
+                  <li key={i} className="flex gap-1 border-b border-hair py-1.5">
+                    {h.date ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDay(h.date!)}
+                        aria-label={`${h.date} 기록 보기`}
+                        className="-ml-2 flex size-11 flex-none items-center justify-center text-[14px] font-semibold text-accent underline decoration-1 underline-offset-4"
+                      >
+                        {DOW_MON_FIRST[(parseLocalDate(h.date).getDay() + 6) % 7]}
+                      </button>
+                    ) : (
+                      <span aria-hidden="true" className="-ml-2 grid size-11 flex-none place-items-center">
+                        <span className="size-[7px] rounded-full border-2 border-bar" />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 py-2">{h.text}</span>
                   </li>
                 ))}
               </ul>
             )}
             {review.content.moodTrend && (
-              <p className="text-[13px] leading-6 text-gray-700 dark:text-gray-300">💭 {review.content.moodTrend}</p>
-            )}
-            {review.content.keywords.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {review.content.keywords.map((k) => (
-                  <span key={k} className="text-xs px-2.5 py-1 rounded-full bg-white/70 dark:bg-white/10 text-[#3E4C88] dark:text-[#C3CDF5]">
-                    {k}
-                  </span>
-                ))}
+              <div>
+                <h3 className="text-[14px] text-muted">기분의 변화</h3>
+                <p>{review.content.moodTrend}</p>
               </div>
             )}
             {review.content.suggestion && (
-              <p className="rounded-xl bg-white/70 dark:bg-white/5 px-3 py-2.5 text-[13px] leading-6 text-gray-800 dark:text-gray-100">
-                <span className="font-semibold">🌱 작은 제안</span>
-                <span className="block">{review.content.suggestion}</span>
+              <div>
+                <h3 className="text-[14px] text-muted">다음 주 작은 제안</h3>
+                <p>{review.content.suggestion}</p>
+              </div>
+            )}
+            {review.content.keywords.length > 0 && (
+              <p className="flex flex-wrap gap-x-3 text-[14px] text-muted">
+                {review.content.keywords.map((k) => (
+                  <span key={k}>{k}</span>
+                ))}
               </p>
             )}
           </div>
         ) : (
-          <p className="mt-2 text-[13px] leading-6 text-gray-600 dark:text-gray-300">
+          <p className="leading-[1.75] text-muted">
             {enough
               ? "이 주의 일기·메모·독서 기록을 읽고 AI가 짧은 회고를 써 줘요."
-              : "이 주 기록이 아직 적어요. 일기나 메모, 독서 기록이 두 개 이상 쌓이면 만들 수 있어요."}
+              : "일기나 메모, 독서 기록이 두 개 이상 쌓이면 회고를 만들 수 있어요."}
           </p>
         )}
 
         {loadError ? (
-          <p className="mt-3 text-[13px] text-[#B85C4A] dark:text-[#E08A78]">{loadError}</p>
+          <p className="mt-4 text-danger">{loadError}</p>
         ) : (
           <>
-            <button
-              onClick={generate}
-              disabled={busy || !enough}
-              className="mt-3 w-full min-h-11 rounded-xl text-[14px] font-semibold text-white bg-[#4A5A9A] hover:bg-[#3E4C88] dark:bg-[#5C6CB0] dark:hover:bg-[#6B7BC0] disabled:opacity-40"
-            >
-              {busy ? "회고를 쓰는 중이에요… (최대 1분)" : review ? "다시 만들기" : "✨ 회고 만들기"}
-            </button>
-            {error && <p className="mt-2 text-[13px] text-[#B85C4A] dark:text-[#E08A78]">{error}</p>}
-            <label className="mt-3 flex items-start gap-2 text-[12px] leading-5 text-gray-600 dark:text-gray-400 cursor-pointer">
+            <label className="mt-5 flex cursor-pointer items-start gap-3 border-y border-line py-4">
               <input
                 type="checkbox"
                 checked={journalAi}
                 disabled={journalAiSaving}
                 onChange={(e) => onChangeJournalAi(e.target.checked)}
-                className="mt-0.5 w-4 h-4 accent-[#4A5A9A]"
+                className="mt-0.5 size-5 flex-none"
               />
-              <span>
-                일기 본문도 AI에 보내기 (자동 태그 포함). 끄면 회고에는 기분과 숫자만 보내고 일기에 태그를 붙이지 않아요. 내 계정의
-                모든 기기에 똑같이 적용돼요.
-                <span className="block text-gray-500 dark:text-gray-500">
-                  기록은 Cloudflare AI로 보내져 회고·태그를 만드는 데만 쓰이고, AI 학습에는 쓰이지 않아요. 무료 한도 안에서만 동작해요.
+              <span className="min-w-0">
+                <span className="block font-semibold">일기 본문도 AI에 보내기</span>
+                <span className="mt-1 block text-[13px] leading-[1.65] text-muted">
+                  일기 자동 태그에도 똑같이 적용돼요. 끄면 회고에 일기 본문은 빼고 기분만 보내며, 일기에 태그를 붙이지 않아요.
+                  메모와 책 제목은 그대로 보내요. 내 계정의
+                  모든 기기에 적용돼요.
+                </span>
+                <span className="mt-1 block text-[13px] leading-[1.65] text-muted">
+                  기록은 Cloudflare AI로 보내져 회고·태그를 만드는 데만 쓰이고, AI 학습에는 쓰이지 않아요. 무료 한도 안에서만
+                  동작해요.
                 </span>
               </span>
             </label>
+
+            {!review && !enough && isCurrent ? (
+              <button type="button" onClick={() => onOpenDay(today)} className="bq-outline mt-4 w-full">
+                오늘 일기 쓰기
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={generate}
+                disabled={busy || !enough}
+                className={`${review ? "bq-outline" : "bq-btn"} mt-4 w-full`}
+              >
+                {busy ? "회고를 쓰는 중이에요… (최대 1분)" : review ? "다시 만들기" : "회고 만들기"}
+              </button>
+            )}
+            {error && (
+              <p role="status" className="mt-2 text-[14px]">
+                {error}
+              </p>
+            )}
           </>
         )}
       </section>

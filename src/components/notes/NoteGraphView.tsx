@@ -1,22 +1,22 @@
-// 이 파일이 하는 일: 노트 탭 "🕸️ 연결 지도" — 메모와 연결을 숲속 밤하늘의 별자리처럼 보여준다
+// 이 파일이 하는 일: 연결 지도 — 메모와 연결을 숲속 밤하늘의 별자리처럼 보여준다
 // - 책은 금백색 기준별, 책 메모는 민트 별, 외부 메모는 살구색 별. 연결이 많을수록 별이 크다
 // - 직접 연결은 가느다란 빛의 실선, 같은 태그는 금빛 점선, 같은 책 묶음은 희미한 파선
 // - 한 손가락 끌기 = 이동(별 위에서 끌면 별을 당김), 두 손가락 = 확대/축소, 휠 = 확대/축소, 별 탭 = 선택
-// - 별이나 금빛 점선을 두 번 탭 = 같은 태그로 이어진 묶음을 "🧵 연결해서 읽기"로 연다 (태그가 여러 개면 지도 위에서 고른다). 책 별이면 그 책 메모
-// - 선택한 메모 카드의 #태그를 누르면 그 태그의 별자리만 밝게 보인다 → 지도 아래 "🧵 연결해서 읽기"로 그 메모들을 한 줄로 읽는다
+// - 별이나 금빛 점선을 두 번 탭 = 같은 태그로 이어진 묶음을 "연결해서 읽기"로 연다 (태그가 여러 개면 지도 위에서 고른다). 책 별이면 그 책 메모
+// - 선택한 메모의 #태그를 누르거나 위의 "태그 별자리"에서 태그를 고르면 그 태그의 별자리만 밝게 보인다
+//   → 지도 아래 "연결해서 읽기"로 그 메모들을 한 줄로 읽는다
 // 배치·물리는 src/lib/note-graph-layout.ts, 그리기·움직임은 src/lib/note-graph-scene.ts (Canvas 2D)
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildNoteGraph, linkedNoteIds, SETTLE_TICKS } from "@/lib/note-graph-layout";
 import { ConstellationScene, STAR_COLORS } from "@/lib/note-graph-scene";
-import { formatNoteDate, noteOriginLabel } from "@/lib/notes";
 import { plainNoteText } from "@/lib/wikilinks";
-import { buildTagIndex, noteTags, tagEdges } from "@/lib/tags";
-import { NoteText } from "@/components/notes/NoteText";
-import { TagChips } from "@/components/notes/TagChips";
+import { buildTagIndex, noteTags, tagEdges, topTags } from "@/lib/tags";
+import { NoteRow } from "@/components/notes/NoteRow";
+import { Icon } from "@/components/ui/Icon";
+import { Empty, MoreLink, Sheet, Tabs } from "@/components/ui/kit";
 import type { NoteLink, ReadingNote } from "@/types/database";
-import { noteIcon } from "@/lib/journal";
 
 interface Props {
   notes: ReadingNote[];
@@ -29,7 +29,10 @@ interface Props {
   onOpen: (noteId: string) => void; // 메모 상세 열기
   onReadTag: (tag: string) => void; // 이 태그 메모를 연결해서 읽기 (TagThreadModal)
   onReadBook: (bookId: string) => void; // 이 책 메모를 연결해서 읽기
+  onReadPick: () => void; // 태그를 직접 골라 연결해서 읽기
 }
+
+type Mode = "all" | "linked" | "tag";
 
 const TAP_SLOP_PX = 6;
 const TAP_RADIUS_PX = 22; // 이 안에서 가장 가까운 별을 고른다
@@ -73,10 +76,10 @@ function swallowNextClick() {
 }
 
 const ZOOM_BUTTONS = [
-  { label: "＋", title: "확대", factor: 1.4 },
-  { label: "－", title: "축소", factor: 1 / 1.4 },
-  { label: "⤢", title: "전체 보기", factor: 0 }, // 0 = 화면에 맞추기
-];
+  { icon: "plus", title: "확대", factor: 1.4 },
+  { icon: "minus", title: "축소", factor: 1 / 1.4 },
+  { icon: "reset", title: "전체 보기", factor: 0 }, // 0 = 화면에 맞추기
+] as const;
 
 // 배경 먼지별 — 고정 시드라 매번 같은 하늘 (진짜 메모와 헷갈리지 않게 빛 번짐 없음)
 const DUST = (() => {
@@ -95,11 +98,12 @@ const DUST = (() => {
   }));
 })();
 
-export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, refIndex, onLink, onOpen, onReadTag, onReadBook }: Props) {
+export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, refIndex, onLink, onOpen, onReadTag, onReadBook, onReadPick }: Props) {
   const [onlyLinked, setOnlyLinked] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tagFocus, setTagFocus] = useState<string | null>(null);
   const [tagPick, setTagPick] = useState<string[] | null>(null); // 두 번 탭한 묶음의 태그가 여러 개일 때 고르기 (빈 배열이면 "없어요" 안내)
+  const [choosingTag, setChoosingTag] = useState(false); // "태그 별자리"에서 볼 태그를 고르는 창
 
   // 같은 태그로 이어진 메모 쌍 (직접 연결과 겹치는 쌍은 빼서 실선만 보이게)
   const tagPairs = useMemo(
@@ -494,43 +498,54 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
     kick();
   }
 
-  function toggleOnlyLinked() {
-    setOnlyLinked((x) => !x);
-    setSelectedId(null);
+  function showOnlyLinked(on: boolean) {
     setTagFocus(null);
     setTagPick(null);
+    if (on === onlyLinked) return;
+    setOnlyLinked(on);
+    setSelectedId(null);
+  }
+
+  // 전체 / 연결된 메모 / 태그 별자리. 별자리는 어느 태그를 볼지 먼저 고른다 (켜져 있을 때 다시 누르면 다른 태그로)
+  function changeMode(next: Mode) {
+    if (next === "tag") setChoosingTag(true);
+    else showOnlyLinked(next === "linked");
+  }
+
+  function chooseTag(tag: string) {
+    setChoosingTag(false);
+    if (tagFocus?.toLowerCase() === tag.toLowerCase()) return;
+    setSelectedId(null);
+    toggleTagFocus(tag);
   }
 
   // 선택한 메모와 금색 점선(같은 태그)으로 이어진 메모 수
   const selectedTagCount = selectedNote
     ? tagPairs.filter((p) => p.a === selectedNote.id || p.b === selectedNote.id).length
     : 0;
-  const selectedTags = selectedNote ? noteTags(selectedNote) : [];
   // 고르는 동안 메모·태그가 바뀌면 더는 묶음이 아닌 태그를 뺀다
   const pickTags = tagPick?.filter((t) => (tagIndex.get(t.toLowerCase())?.length ?? 0) >= 2);
 
-  return (
-    <div className="flex flex-col gap-3">
-      {/* 필터 */}
-      <div className="flex items-center justify-between gap-2">
-        <button
-          onClick={toggleOnlyLinked}
-          aria-pressed={onlyLinked}
-          className={`text-xs min-h-8 px-3 rounded-full transition-colors ${
-            onlyLinked
-              ? "bg-[#3D5A3E] text-white"
-              : "bg-white dark:bg-[#242B24] text-gray-500 dark:text-gray-400 shadow-sm"
-          }`}
-        >
-          {onlyLinked ? "✓ " : ""}연결된 메모만 ({linkedCount})
-        </button>
-        <span className="text-[11px] text-gray-400 dark:text-gray-500">
-          메모 {shownNotes.length}개 · 연결 {links.length + tagPairs.length}개
-        </span>
-      </div>
+  const mode: Mode = tagFocusIds ? "tag" : onlyLinked ? "linked" : "all";
+  // 별자리가 되는 태그 = 두 개 이상 메모에 붙은 태그
+  const groupTags = choosingTag ? topTags(shownNotes, Infinity).filter((t) => t.count >= 2) : [];
+  const skyButton = "flex size-11 items-center justify-center text-[#CFE3D9]/80 active:bg-white/15";
 
-      {/* 밤하늘 */}
-      <div className="relative h-[420px] rounded-[20px] overflow-hidden ring-1 ring-inset ring-white/5 bg-[radial-gradient(ellipse_at_50%_40%,#19372F_0%,#0D201F_100%)] dark:bg-[radial-gradient(ellipse_at_50%_40%,#112A25_0%,#081614_100%)]">
+  return (
+    <div>
+      <Tabs
+        label="지도에 보일 별"
+        options={[
+          { id: "all", label: "전체" },
+          { id: "linked", label: <>연결된 메모 {linkedCount}</> },
+          { id: "tag", label: "태그 별자리" },
+        ]}
+        value={mode}
+        onChange={changeMode}
+      />
+
+      {/* 밤하늘 (지도 안은 밝은 화면에서도 밤이다 — 별 색에 맞춘 고정 색) */}
+      <div className="relative mt-3 h-[clamp(360px,54svh,520px)] overflow-hidden rounded bg-[radial-gradient(ellipse_at_50%_40%,#19372F_0%,#0D201F_100%)] dark:bg-[radial-gradient(ellipse_at_50%_40%,#112A25_0%,#081614_100%)]">
         {/* 먼지별 */}
         <div className="absolute inset-0 pointer-events-none" aria-hidden>
           {DUST.map((d, i) => (
@@ -567,21 +582,18 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
             }
           }}
           role="img"
-          aria-label={`메모 ${shownNotes.length}개와 연결 ${links.length + tagPairs.length}개를 별자리처럼 보여주는 연결 지도. 메모 목록은 책 메모·외부 메모 탭에서 볼 수 있어요.`}
+          aria-label={`메모 ${shownNotes.length}개와 연결 ${links.length + tagPairs.length}개를 별자리처럼 보여주는 연결 지도. 메모 목록은 노트 화면에서 볼 수 있어요.`}
         />
 
         {!hasNodes && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
-            <p className="text-sm leading-relaxed text-[#CFE3D9]/80 whitespace-pre-line">
+            <p className="whitespace-pre-line leading-[1.75] text-[#CFE3D9]/85">
               {onlyLinked
-                ? "아직 첫 별자리를 기다리고 있어요.\n메모를 🔗 연결하거나 같은 태그를 붙여 보세요."
+                ? "아직 첫 별자리를 기다리고 있어요.\n메모를 연결하거나 같은 태그를 붙여 보세요."
                 : "아직 메모가 없어요.\n메모를 남기면 여기에 별이 떠요."}
             </p>
             {onlyLinked && (
-              <button
-                onClick={toggleOnlyLinked}
-                className="min-h-9 px-4 rounded-full text-xs font-medium text-[#FFEDBE] bg-white/10 hover:bg-white/15"
-              >
+              <button type="button" onClick={() => showOnlyLinked(false)} className="min-h-11 rounded-sm bg-white/10 px-4 text-[14px] font-semibold text-[#FFEDBE]">
                 모든 메모 보기
               </button>
             )}
@@ -591,25 +603,29 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
         {/* 태그 별자리 표시 */}
         {tagFocus && tagFocusIds && (
           <button
+            type="button"
             onClick={() => setTagFocus(null)}
-            className="absolute top-3 left-3 flex items-center gap-1.5 min-h-8 px-3 rounded-full text-xs font-medium text-[#FFE9B0] bg-[#E2BF80]/15 ring-1 ring-inset ring-[#E2BF80]/30 backdrop-blur-sm"
+            className="absolute top-2 left-2 flex min-h-11 max-w-[190px] items-center gap-1.5 rounded-sm bg-[#E2BF80]/20 px-3 text-[14px] font-semibold text-[#FFE9B0]"
             aria-label={`#${tagFocus} 별자리 보기 끄기`}
           >
-            #{tagFocus} · {tagFocusIds.size}개 <span aria-hidden className="text-[#FFE9B0]/70">✕</span>
+            <span className="min-w-0 truncate">#{tagFocus}</span>
+            <span className="flex-none font-normal">{tagFocusIds.size}개</span>
+            <Icon name="close" size={15} />
           </button>
         )}
 
         {hasNodes && (
-          <div className="absolute top-3 right-3 flex flex-col gap-1.5">
+          <div className="absolute top-2 right-2 flex flex-col rounded-sm bg-white/[0.07]">
             {ZOOM_BUTTONS.map((btn) => (
               <button
                 key={btn.title}
+                type="button"
                 onClick={() => (btn.factor ? zoomBy(btn.factor) : fitAll())}
                 aria-label={btn.title}
                 title={btn.title}
-                className="w-8 h-8 rounded-full bg-white/[0.07] ring-1 ring-inset ring-white/10 text-[#CFE3D9]/75 text-sm backdrop-blur-sm hover:text-white hover:bg-white/[0.12] transition-colors"
+                className={skyButton}
               >
-                {btn.label}
+                <Icon name={btn.icon} size={19} />
               </button>
             ))}
           </div>
@@ -620,32 +636,29 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
           <div
             role="group"
             aria-label="연결해서 읽을 태그 고르기"
-            className="absolute left-3 right-3 bottom-8 z-10 rounded-2xl p-3 bg-[#0B1D1A]/90 ring-1 ring-inset ring-[#E2BF80]/30 backdrop-blur-sm"
+            className="absolute right-3 bottom-10 left-3 z-10 rounded-sm bg-[#0B1D1A]/95 p-3 text-[#FFE9B0]"
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[13px] font-medium text-[#FFE9B0]">
-                {pickTags.length > 0 ? "🧵 어떤 태그로 연결해서 읽을까요?" : "같은 태그가 붙은 다른 메모가 아직 없어요"}
+              <p className="min-w-0 text-[14px] font-semibold">
+                {pickTags.length > 0 ? "어떤 태그로 연결해서 읽을까요?" : "같은 태그가 붙은 다른 메모가 아직 없어요"}
               </p>
-              <button
-                onClick={() => setTagPick(null)}
-                aria-label="태그 고르기 닫기"
-                className="flex-shrink-0 w-8 h-8 -my-1 -mr-1 rounded-full text-sm text-[#CFE3D9]/75 hover:text-white hover:bg-white/10"
-              >
-                ✕
+              <button type="button" onClick={() => setTagPick(null)} aria-label="태그 고르기 닫기" className="bq-icon -my-2 -mr-2">
+                <Icon name="close" size={18} />
               </button>
             </div>
             {pickTags.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5 max-h-32 overflow-y-auto overscroll-contain">
+              <div className="mt-1 flex max-h-36 flex-wrap gap-x-4 overflow-y-auto overscroll-contain">
                 {pickTags.map((tag) => (
                   <button
                     key={tag.toLowerCase()}
+                    type="button"
                     onClick={() => {
                       setTagPick(null);
                       onReadTag(tag);
                     }}
-                    className="min-h-9 px-3 rounded-full text-[13px] font-medium text-[#FFE9B0] bg-[#E2BF80]/15 ring-1 ring-inset ring-[#E2BF80]/30 hover:bg-[#E2BF80]/25"
+                    className="inline-flex min-h-11 min-w-11 items-center gap-1 text-[15px] font-semibold"
                   >
-                    #{tag} <span className="opacity-70">{tagIndex.get(tag.toLowerCase())?.length ?? 0}</span>
+                    #{tag} <span className="text-[13px] font-normal opacity-80">{tagIndex.get(tag.toLowerCase())?.length ?? 0}</span>
                   </button>
                 ))}
               </div>
@@ -656,7 +669,7 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
         {/* 범례 */}
         {hasNodes && (
           <div
-            className="absolute left-3 right-3 bottom-2.5 flex items-center gap-3 pl-1 text-[10px] text-[#CFE3D9]/60 pointer-events-none overflow-hidden whitespace-nowrap"
+            className="pointer-events-none absolute right-1 bottom-2 left-1 flex items-center gap-2.5 overflow-hidden px-2 text-[13px] whitespace-nowrap text-[#CFE3D9]/75"
             aria-hidden
           >
             {(
@@ -676,93 +689,92 @@ export function NoteGraphView({ notes, links, linkMap, noteById, bookTitleById, 
               </span>
             ))}
             <span className="flex items-center gap-1">
-              <span className="inline-block w-3.5 h-px bg-[#8BD5B9]/70" />
+              <span className="inline-block w-3 h-px bg-[#8BD5B9]/70" />
               연결
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block w-3.5 border-t border-dotted border-[#E2BF80]/80" />
+              <span className="inline-block w-3 border-t border-dotted border-[#E2BF80]/80" />
               태그
             </span>
           </div>
         )}
       </div>
 
+      <div className="flex min-h-[52px] items-center justify-between gap-2 text-[13px] text-muted">
+        <span>
+          메모 {shownNotes.length}개 · 연결 {links.length + tagPairs.length}개
+        </span>
+        {tagIndex.size > 0 && <MoreLink onClick={onReadPick}>연결해서 읽기</MoreLink>}
+      </div>
+
       {/* 태그 별자리의 메모를 한 줄로 이어 읽기 */}
       {tagFocus && tagFocusIds && (
-        <button
-          onClick={() => onReadTag(tagFocus)}
-          className="min-h-11 px-4 rounded-xl text-sm font-medium bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white transition-colors"
-        >
-          🧵 #{tagFocus} 메모 {tagFocusIds.size}개 연결해서 읽기
+        <button type="button" onClick={() => onReadTag(tagFocus)} className="bq-btn mb-4 w-full">
+          <span className="min-w-0 truncate">
+            #{tagFocus} 메모 {tagFocusIds.size}개 연결해서 읽기
+          </span>
         </button>
       )}
 
       {/* 선택한 별 정보 */}
       {selectedNote ? (
-        <div className="bg-white dark:bg-[#242B24] rounded-2xl px-3.5 py-3 shadow-sm">
-          <p className="text-[11px] text-gray-400 dark:text-gray-500 truncate mb-1">
-            {noteIcon(selectedNote)} {noteOriginLabel(selectedNote, bookTitleById)}
-          </p>
-          <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-words line-clamp-5">
-            <NoteText content={selectedNote.content} refIndex={refIndex} onOpen={onOpen} />
-          </p>
-          {selectedTags.length > 0 && (
-            <TagChips
-              tags={selectedTags}
-              activeTag={tagFocus ?? undefined}
-              onTagClick={toggleTagFocus}
-              className="mt-2"
-            />
-          )}
-          <div className="flex items-center justify-between mt-2 gap-2">
-            <span className="text-[11px] text-gray-400 dark:text-gray-500">
-              {formatNoteDate(selectedNote.created_at)} · 연결 {linkMap.get(selectedNote.id)?.size ?? 0}개
-              {selectedTagCount > 0 && ` · 같은 태그 ${selectedTagCount}개`}
-            </span>
-            <div className="flex gap-1 flex-shrink-0">
-              <button
-                onClick={() => onLink(selectedNote.id)}
-                className="text-xs min-h-8 px-2.5 rounded-lg text-[#3D5A3E] dark:text-[#6BA368] hover:bg-[#5B8C5A]/10 transition-colors"
-              >
-                🔗 연결
-              </button>
-              <button
-                onClick={() => onOpen(selectedNote.id)}
-                className="text-xs min-h-8 px-3 rounded-lg bg-[#3D5A3E] text-white dark:bg-[#6BA368] dark:text-[#1A1F1A]"
-              >
-                열기
-              </button>
-            </div>
+        <section className="border-t-2 border-ink">
+          <NoteRow
+            note={selectedNote}
+            bookTitleById={bookTitleById}
+            refIndex={refIndex}
+            onOpen={onOpen}
+            linkCount={linkMap.get(selectedNote.id)?.size}
+            activeTag={tagFocus ?? undefined}
+            onTagClick={toggleTagFocus}
+            noBookTag
+          />
+          {selectedTagCount > 0 && <p className="mt-1 text-[13px] text-muted">같은 태그로 이어진 메모 {selectedTagCount}개 · 태그를 누르면 별자리로 보여요</p>}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => onLink(selectedNote.id)} className="bq-outline">
+              연결 관리
+            </button>
+            <button type="button" onClick={() => onOpen(selectedNote.id)} className="bq-outline">
+              메모 열기
+            </button>
           </div>
-        </div>
+        </section>
       ) : selectedBookId && selectedBookCount > 0 ? (
-        <div className="bg-white dark:bg-[#242B24] rounded-2xl px-3.5 py-3 shadow-sm">
-          <p className="text-sm font-medium text-gray-700 dark:text-gray-200">
-            📚 {bookTitleById.get(selectedBookId) || "책"}
-          </p>
-          <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-            메모 {selectedBookCount}개 · 둘레의 민트 별을 누르면 메모 내용이 보여요
-          </p>
-          <button
-            onClick={() => onReadBook(selectedBookId)}
-            className="mt-2.5 w-full min-h-10 px-4 rounded-xl text-[13px] font-medium bg-[#3D5A3E] hover:bg-[#2D4A2E] text-white transition-colors"
-          >
-            🧵 이 책 메모 연결해서 읽기
+        <section className="border-t-2 border-ink pt-4">
+          <p className="line-clamp-2 break-words text-[17px] font-semibold">{bookTitleById.get(selectedBookId) || "책"}</p>
+          <p className="mt-1 text-[13px] text-muted">메모 {selectedBookCount}개 · 둘레의 민트 별을 누르면 메모 내용이 보여요</p>
+          <button type="button" onClick={() => onReadBook(selectedBookId)} className="bq-btn mt-4 w-full">
+            이 책 메모 연결해서 읽기
           </button>
-        </div>
+        </section>
       ) : (
         hasNodes && (
-          <div className="flex flex-col gap-1 text-center">
-            <p className="text-[13px] text-gray-600 dark:text-gray-300 break-keep">
-              🧵 <b>두 번 누르면</b> 연결해서 읽어요
-              <br />
-              메모 별·점선은 같은 태그끼리, 책 별은 그 책 메모
-            </p>
-            <p className="text-[11px] text-gray-400 dark:text-gray-500">
-              별을 누르면 메모가 보여요 · 별을 끌어 당겨 보세요 · 두 손가락으로 확대
+          <div className="border-t-2 border-ink pt-4 text-[14px] leading-[1.75] break-keep text-muted">
+            <p>별을 누르면 메모가 보여요. 별을 옮기거나 두 손가락으로 확대해 보세요.</p>
+            <p className="mt-1">
+              <b className="text-ink">두 번 누르면</b> 연결해서 읽어요. 메모 별과 점선은 같은 태그끼리, 책 별은 그 책의 메모예요.
             </p>
           </div>
         )
+      )}
+
+      {choosingTag && (
+        <Sheet title="어떤 태그의 별자리를 볼까요?" onClose={() => setChoosingTag(false)}>
+          {groupTags.length === 0 ? (
+            <Empty>두 개 이상의 메모에 같은 태그가 붙으면 별자리가 생겨요</Empty>
+          ) : (
+            groupTags.map(({ tag, count }) => {
+              const on = tagFocusIds !== null && tagFocus?.toLowerCase() === tag.toLowerCase();
+              return (
+                <button key={tag.toLowerCase()} type="button" aria-pressed={on} onClick={() => chooseTag(tag)} className="bq-item">
+                  <span className={`min-w-0 flex-1 truncate font-semibold ${on ? "text-accent" : ""}`}>#{tag}</span>
+                  <span className="flex-none text-[13px] text-muted">메모 {count}개</span>
+                  {on && <Icon name="check" size={18} className="text-accent" />}
+                </button>
+              );
+            })
+          )}
+        </Sheet>
       )}
     </div>
   );

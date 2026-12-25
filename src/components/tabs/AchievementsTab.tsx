@@ -1,113 +1,108 @@
-// 이 파일이 하는 일: 업적 탭 — 27개 업적 카드, 달성/미달성, 진행도 바
+// 이 파일이 하는 일: 업적 화면 — 달성률, 진행 중(달성에 가까운 순)과 달성한 업적 목록
+// 보상 문구(achievement.reward)는 보여 주지 않는다: 실제로 지급되지 않는다
 "use client";
 
-import { ACHIEVEMENTS, isAchieved, type AchievementStats } from "@/lib/game/achievements";
+import { useState } from "react";
+import { achievementProgress, type AchievementProgress } from "@/components/adventure/achievement-progress";
+import { num } from "@/components/adventure/gear";
+import { Icon } from "@/components/ui/Icon";
+import { Empty, ScreenHeader, SectionHead, Tabs, Track } from "@/components/ui/kit";
+import type { AchievementStats } from "@/lib/game/achievements";
 
 interface Props {
   stats: AchievementStats;
   /** false면 독서 기록을 아직 전부 받지 못했다 — 연속 독서 업적(needsAllLogs)의 진행도가 실제보다 적을 수 있다 */
   logsComplete: boolean;
+  onBack: () => void;
 }
 
-export function AchievementsTab({ stats, logsComplete }: Props) {
-  const total = ACHIEVEMENTS.length;
-  const doneCount = ACHIEVEMENTS.filter((a) => isAchieved(a, stats)).length;
-  // 독서 기록을 전부 받기 전이라 달성 여부를 아직 모르는 업적 수 (연속 독서) — 그동안 달성 개수는 실제보다 적을 수 있다
-  const pendingCount = logsComplete ? 0 : ACHIEVEMENTS.filter((a) => a.needsAllLogs && !isAchieved(a, stats)).length;
+type Filter = "all" | "ongoing" | "done";
+
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: "all", label: "전체" },
+  { id: "ongoing", label: "진행 중" },
+  { id: "done", label: "달성" },
+];
+
+function Row({ item: { def, progress, total, done, pending } }: { item: AchievementProgress }) {
+  return (
+    <li className="bq-item">
+      <Icon name={done ? "trophy" : "target"} size={24} className={done ? "text-accent" : "text-muted"} />
+      <div className="min-w-0 flex-1">
+        <h3 className="text-[17px] leading-[1.4]">{def.title}</h3>
+        <p className="mt-0.5 text-[13px] text-muted">{def.desc}</p>
+        {pending && <p className="mt-0.5 text-[13px] text-muted">독서 기록을 불러오는 중이에요…</p>}
+      </div>
+      {done ? (
+        <Icon name="check" size={18} />
+      ) : (
+        !pending && (
+          // 거의 다 온 것(80% 이상)만 강조색
+          <span className={`flex-none whitespace-nowrap text-[15px] font-semibold ${progress / total >= 0.8 ? "text-accent" : ""}`}>
+            {num(progress)} / {num(total)}
+          </span>
+        )
+      )}
+    </li>
+  );
+}
+
+export function AchievementsTab({ stats, logsComplete, onBack }: Props) {
+  const [filter, setFilter] = useState<Filter>("all");
+
+  const items = achievementProgress(stats, logsComplete);
+  const done = items.filter((i) => i.done);
+  // 달성에 가까운 순. 아직 확인 중인 것은 진행도를 모르므로 맨 뒤
+  const rank = (i: AchievementProgress) => (i.pending ? -1 : i.progress / i.total);
+  const ongoing = items.filter((i) => !i.done).sort((a, b) => rank(b) - rank(a));
+  const pendingCount = ongoing.filter((i) => i.pending).length;
+  const percent = Math.round((done.length / items.length) * 100);
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* 달성 요약 */}
-      <div className="bg-white dark:bg-[#242B24] rounded-2xl p-4 border border-gray-100 dark:border-gray-800 shadow-sm">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="font-bold text-gray-800 dark:text-gray-100 text-sm">🏆 업적</h3>
-          <span className="text-sm font-bold text-[#3D5A3E] dark:text-[#6BA368]">
-            {doneCount} / {total}
-            {pendingCount > 0 && (
-              <span className="ml-1 text-[10px] font-normal text-gray-400 dark:text-gray-500">(확인 중 {pendingCount})</span>
-            )}
+    <div>
+      <ScreenHeader title="업적" onBack={onBack} />
+
+      <div className="mb-4 mt-2 flex items-center justify-between gap-3">
+        <p className="bq-big">
+          {percent}
+          <i>%</i>
+        </p>
+        <p className="text-right">
+          <span className="flex items-center justify-end gap-2 font-semibold text-accent">
+            <Icon name="trophy" />
+            {done.length} / {items.length} 달성
           </span>
-        </div>
-        {/* 전체 진행 바 */}
-        <div className="h-2 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-[#5B8C5A] rounded-full transition-all duration-700"
-            style={{ width: `${(doneCount / total) * 100}%` }}
-          />
-        </div>
+          {pendingCount > 0 && <span className="text-[13px] text-muted">확인 중 {pendingCount}</span>}
+        </p>
       </div>
+      <Track percent={(done.length / items.length) * 100} />
 
-      {/* 업적 카드 목록 */}
-      <div className="flex flex-col gap-3">
-        {ACHIEVEMENTS.map((achievement) => {
-          const done = isAchieved(achievement, stats);
-          const progress = achievement.getProgress(stats);
-          const total = achievement.total ?? 1;
-          const percent = Math.min((progress / total) * 100, 100);
-          // 기록을 전부 받기 전에는 연속 독서 업적을 "미달성"으로 단정하지 않는다
-          // (일부 기록만으로도 이미 달성이면 달성은 확실하므로 그대로 보여 준다)
-          const pending = !done && !logsComplete && achievement.needsAllLogs === true;
+      <Tabs label="업적 보기" options={FILTERS} value={filter} onChange={setFilter} className="mb-2 mt-6" />
 
-          return (
-            <div
-              key={achievement.id}
-              className={`rounded-2xl p-4 border transition-all ${
-                done
-                  ? "bg-gradient-to-r from-[#EEF4EE] to-[#EBF3EB] dark:from-[#3D5A3E]/20 dark:to-[#2D4A2E]/20 border-[#9ABA9A] dark:border-[#3D5A3E]/30"
-                  : "bg-white dark:bg-[#242B24] border-gray-100 dark:border-gray-800"
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                {/* 아이콘 */}
-                <div
-                  className={`text-2xl w-10 h-10 flex items-center justify-center rounded-xl flex-shrink-0 ${
-                    done
-                      ? "bg-[#D8EED8] dark:bg-[#3D5A3E]/30"
-                      : "bg-gray-100 dark:bg-gray-800 opacity-60"
-                  }`}
-                >
-                  {achievement.icon}
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between mb-0.5">
-                    <h4 className={`font-semibold text-sm ${done ? "text-[#3D5A3E] dark:text-[#6BA368]" : "text-gray-700 dark:text-gray-300"}`}>
-                      {achievement.title}
-                      {done && <span className="ml-1 text-xs">✓</span>}
-                    </h4>
-                    {/* 보상 */}
-                    <span className="text-xs text-amber-500 font-medium ml-2 flex-shrink-0">
-                      {achievement.reward}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-gray-400 dark:text-gray-500 mb-2">
-                    {achievement.desc}
-                  </p>
-
-                  {/* 진행도 바 (미달성 시) */}
-                  {pending && (
-                    <p className="text-[10px] text-gray-400 dark:text-gray-500">독서 기록을 불러오는 중이에요…</p>
-                  )}
-                  {!done && !pending && (
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 h-1.5 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-[#7AAA7A] dark:bg-[#5B8C5A] rounded-full transition-all"
-                          style={{ width: `${percent}%` }}
-                        />
-                      </div>
-                      <span className="text-[10px] text-gray-400 dark:text-gray-500 whitespace-nowrap">
-                        {progress.toLocaleString()} / {total.toLocaleString()}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {filter !== "done" && (ongoing.length > 0 || filter === "ongoing") && (
+        <section>
+          <SectionHead title="진행 중" count={ongoing.length} />
+          {ongoing.length > 0 ? (
+            <ul>{ongoing.map((i) => <Row key={i.def.id} item={i} />)}</ul>
+          ) : (
+            <Empty>모든 업적을 달성했어요</Empty>
+          )}
+          {/* 통계의 "지금까지 기록한 쪽수"와 다른 까닭 */}
+          {ongoing.some((i) => i.def.id.startsWith("pages_")) && (
+            <p className="py-3 text-[13px] text-muted">누적 쪽수는 책을 앱에 넣기 전에 읽은 쪽까지 더해서 세요</p>
+          )}
+        </section>
+      )}
+      {filter !== "ongoing" && (done.length > 0 || filter === "done") && (
+        <section className={filter === "all" && ongoing.length > 0 ? "mt-4 border-t border-line" : ""}>
+          <SectionHead title="달성한 업적" count={done.length} />
+          {done.length > 0 ? (
+            <ul>{done.map((i) => <Row key={i.def.id} item={i} />)}</ul>
+          ) : (
+            <Empty>아직 달성한 업적이 없어요. 책을 읽고 기록하면 하나씩 채워져요</Empty>
+          )}
+        </section>
+      )}
     </div>
   );
 }

@@ -6,14 +6,14 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Book Quest — RPG 독서 기록",
     short_name: "Book Quest",
-    description: "책을 읽을수록 캐릭터가 성장하는 중세 판타지 독서 기록 앱",
+    description: "읽은 책과 남긴 생각을 하루의 흐름으로 보고, 읽을수록 캐릭터가 성장하는 독서 기록 앱",
     start_url: "/",
     scope: "/",
     display: "standalone",
     orientation: "portrait",
     lang: "ko",
-    background_color: "#F5F2ED",
-    theme_color: "#3D5A3E",
+    background_color: "#f5f5f2",
+    theme_color: "#f5f5f2",
     icons: [
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },

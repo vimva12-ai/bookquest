@@ -1,59 +1,42 @@
-// 이 파일이 하는 일: 하단 탭 바 — 7개 탭 전환 버튼 (320px 화면에서도 글자가 들어가게 라벨은 2~3글자)
+// 이 파일이 하는 일: 하단 메뉴 — 오늘 · 서재 · 기록 · 노트 · 모험
 "use client";
 
-type TabId = "library" | "record" | "notes" | "character" | "shop" | "achievements" | "stats";
+import { Icon } from "./Icon";
 
-interface Tab {
-  id: TabId;
-  icon: string;
-  label: string;
-}
+export type TabId = "today" | "library" | "record" | "notes" | "adventure";
 
-const TABS: Tab[] = [
-  { id: "character",    icon: "⚔️", label: "캐릭터" },
-  { id: "shop",         icon: "🏪", label: "상점" },
-  { id: "library",      icon: "📖", label: "서재" },
-  { id: "record",       icon: "📔", label: "기록" },
-  { id: "notes",        icon: "🗒️", label: "노트" },
-  { id: "achievements", icon: "🏆", label: "업적" },
-  { id: "stats",        icon: "📊", label: "통계" },
-];
+const TABS = [
+  { id: "today", icon: "home", label: "오늘" },
+  { id: "library", icon: "library", label: "서재" },
+  { id: "record", icon: "record", label: "기록" },
+  { id: "notes", icon: "notes", label: "노트" },
+  { id: "adventure", icon: "adventure", label: "모험" },
+] as const;
 
-interface Props {
-  activeTab: TabId;
-  onChange: (tab: TabId) => void;
-}
-
-export function BottomNav({ activeTab, onChange }: Props) {
+export function BottomNav({ activeTab, onChange }: { activeTab: TabId; onChange: (tab: TabId) => void }) {
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 h-16 flex bg-white dark:bg-[#242B24] border-t border-[#E8E4DD] dark:border-[#333D33] shadow-[0_-2px_8px_rgba(0,0,0,0.04)]">
+    <nav
+      aria-label="주요 메뉴"
+      className="fixed bottom-0 left-1/2 z-40 flex h-[var(--nav-h)] w-full max-w-[480px] -translate-x-1/2 border-t border-line bg-paper px-1 pb-[env(safe-area-inset-bottom)]"
+    >
       {TABS.map((tab) => {
-        const isActive = activeTab === tab.id;
+        const active = activeTab === tab.id;
         return (
           <button
             key={tab.id}
+            type="button"
             onClick={() => onChange(tab.id)}
-            className={`flex-1 flex flex-col items-center justify-center gap-0.5 transition-colors ${
-              isActive
-                ? "text-[#3D5A3E] dark:text-[#6BA368]"
-                : "text-[#A3AEA3] dark:text-[#556655] hover:text-[#6B7C6B] dark:hover:text-[#8A9A8A]"
+            aria-current={active ? "page" : undefined}
+            className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[13px] font-semibold ${
+              active ? "text-accent" : "text-muted"
             }`}
-            aria-label={tab.label}
-            aria-current={isActive ? "page" : undefined}
           >
-            <span className="text-xl leading-none">{tab.icon}</span>
-            <span className={`text-[10px] font-medium ${isActive ? "font-semibold" : ""}`}>
-              {tab.label}
-            </span>
-            {/* 활성 탭 인디케이터 */}
-            {isActive && (
-              <span className="absolute top-0 w-8 h-0.5 bg-[#3D5A3E] dark:bg-[#6BA368] rounded-full" />
-            )}
+            <Icon name={tab.icon} size={23} />
+            {tab.label}
+            {active && <span className="absolute bottom-1 h-[3px] w-[30px] bg-current" />}
           </button>
         );
       })}
     </nav>
   );
 }
-
-export type { TabId };

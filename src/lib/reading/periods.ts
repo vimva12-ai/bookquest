@@ -14,7 +14,7 @@ export interface DateGroup extends DateRange { label: string; fullLabel: string 
 export interface PeriodView {
   /** 네비게이터에 보이는 기간 이름 — "12월 7일 (월)", "12월 7일 – 13일", "2026년 12월", "2026년" */
   title: string;
-  /** 지금 기준 상대 이름 — "오늘", "지난 주", "3주 전" … 해당 없으면 null */
+  /** 지금 기준 상대 이름 — "오늘", "지난주", "3주 전" … 해당 없으면 null */
   relative: string | null;
   /** 차트 막대들 */
   groups: DateGroup[];
@@ -26,9 +26,6 @@ export interface PeriodView {
   /** 비교 대상 — 진행 중인 기간이면 이전 기간의 "같은 기간"만 */
   prev: DateRange;
   prevLabel: string;
-  /** 진행 중인 기간일 때 이전 기간 전체 (참고용) */
-  prevFull: DateRange | null;
-  prevFullLabel: string | null;
   /** 오늘이 포함된 기간인지 */
   isCurrent: boolean;
   /** focus 범위에서 오늘까지 지난 일수 (하루 평균 계산용) */
@@ -106,8 +103,6 @@ export function getPeriodView(period: Period, offset: number, now: Date = new Da
       focus: { start: s(anchor), end: s(anchor) },
       prev: { start: s(prevDay), end: s(prevDay) },
       prevLabel: offset === 0 ? "어제" : "전날",
-      prevFull: null,
-      prevFullLabel: null,
       isCurrent: offset === 0,
       elapsedDays: 1,
     };
@@ -129,7 +124,7 @@ export function getPeriodView(period: Period, offset: number, now: Date = new Da
     const prevMonday = addDays(monday, -7);
     const prevSunday = addDays(monday, -1);
     const isCurrent = offset === 0;
-    const relative = offset === 0 ? "이번 주" : offset === 1 ? "지난 주" : `${offset}주 전`;
+    const relative = offset === 0 ? "이번 주" : offset === 1 ? "지난주" : `${offset}주 전`;
     const focus = { start: s(monday), end: s(sunday) };
     return {
       title: rangeTitle(monday, sunday, today),
@@ -141,9 +136,7 @@ export function getPeriodView(period: Period, offset: number, now: Date = new Da
       prev: isCurrent
         ? { start: s(prevMonday), end: s(addDays(prevMonday, fromMon)) }
         : { start: s(prevMonday), end: s(prevSunday) },
-      prevLabel: isCurrent ? "지난 주 같은 기간" : "전 주",
-      prevFull: isCurrent ? { start: s(prevMonday), end: s(prevSunday) } : null,
-      prevFullLabel: isCurrent ? "지난 주 전체" : null,
+      prevLabel: isCurrent ? "지난주 같은 기간" : "전 주",
       isCurrent,
       elapsedDays: isCurrent ? fromMon + 1 : 7,
     };
@@ -172,7 +165,7 @@ export function getPeriodView(period: Period, offset: number, now: Date = new Da
     const title = `${y}년 ${m0 + 1}월`;
     return {
       title,
-      relative: offset === 0 ? "이번 달" : offset === 1 ? "지난 달" : null,
+      relative: offset === 0 ? "이번 달" : offset === 1 ? "지난달" : null,
       groups,
       chartRange: focus,
       chartLabel: offset === 0 ? "이번 달" : title,
@@ -180,9 +173,7 @@ export function getPeriodView(period: Period, offset: number, now: Date = new Da
       prev: isCurrent
         ? { start: prevWhole.start, end: s(new Date(prevFirst.getFullYear(), prevFirst.getMonth(), Math.min(today.getDate(), prevLen))) }
         : prevWhole,
-      prevLabel: isCurrent ? "지난 달 같은 기간" : `${prevFirst.getMonth() + 1}월`,
-      prevFull: isCurrent ? prevWhole : null,
-      prevFullLabel: isCurrent ? "지난 달 전체" : null,
+      prevLabel: isCurrent ? "지난달 같은 기간" : `${prevFirst.getMonth() + 1}월`,
       isCurrent,
       elapsedDays: isCurrent ? today.getDate() : len,
     };
@@ -210,8 +201,6 @@ export function getPeriodView(period: Period, offset: number, now: Date = new Da
     focus,
     prev: isCurrent ? { start: prevWhole.start, end: sameDayLastYear } : prevWhole,
     prevLabel: isCurrent ? "작년 같은 기간" : `${year - 1}년`,
-    prevFull: isCurrent ? prevWhole : null,
-    prevFullLabel: isCurrent ? "작년 전체" : null,
     isCurrent,
     elapsedDays: isCurrent ? daysInclusive(focus.start, s(today)) : daysInclusive(focus.start, focus.end),
   };

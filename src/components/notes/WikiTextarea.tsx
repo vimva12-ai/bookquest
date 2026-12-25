@@ -1,7 +1,7 @@
 // 이 파일이 하는 일: [[ 를 치면 다른 메모를 찾아 [[링크]]로 넣어주는 메모 입력창
 // - 목록은 입력창 바로 아래에 (모달·스크롤 안에서 잘리지 않게 absolute가 아니라 일반 흐름으로) 보여준다
-// - 휴대폰 한글 자판에서 [ 입력이 번거로워서 버튼으로도 시작할 수 있다
-//   toolbar를 넘기면 입력창 아래 줄에 "🔗 메모 잇기" 버튼과 함께 그리고, 없으면 입력창 오른쪽 아래에 겹쳐 그린다
+// - 휴대폰 한글 자판에서 [ 입력이 번거로워서 입력창 아래 줄의 "[[링크]]" 버튼으로도 시작할 수 있다
+//   toolbar로 그 줄의 왼쪽·오른쪽에 넣을 것(사진 버튼·저장 버튼 등)을 넘긴다
 // - 한글 조합 중 Enter는 무시한다 (조합 확정용 Enter가 항목 선택으로 먹히지 않게)
 "use client";
 
@@ -9,7 +9,6 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { findWikiQuery, makeWikiToken, plainNoteText } from "@/lib/wikilinks";
 import { noteOriginLabel } from "@/lib/notes";
 import type { ReadingNote } from "@/types/database";
-import { noteIcon } from "@/lib/journal";
 
 interface Props {
   value: string;
@@ -20,13 +19,15 @@ interface Props {
   placeholder?: string;
   rows?: number;
   className?: string;
-  // 입력창 아래 줄: [start] [🔗 메모 잇기] ··· [end]  (예: 쪽수·공개 여부 / 저장 버튼)
+  // 입력창 아래 줄: [start] [[[링크]]] ··· [end]  (예: 사진 버튼 / 저장 버튼)
   toolbar?: { start?: ReactNode; end?: ReactNode };
+  autoFocus?: boolean; // 열리자마자 커서를 글 끝에 둔다
+  label?: string; // 화면 읽기 프로그램용 이름
 }
 
 const MAX_RESULTS = 6;
 
-export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId, placeholder, rows = 3, className, toolbar }: Props) {
+export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId, placeholder, rows = 3, className, toolbar, autoFocus, label }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
@@ -42,6 +43,16 @@ export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId,
     el.focus();
     el.setSelectionRange(pos, pos);
   });
+
+  // autoFocus 속성은 커서를 글 맨 앞에 둔다 → 이어 쓰기 좋게 직접 글 끝으로 옮긴다
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!autoFocus || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+    // 열릴 때 한 번만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const wiki = useMemo(() => {
     const q = findWikiQuery(value, caret);
@@ -109,44 +120,31 @@ export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId,
 
   return (
     <div>
-      <div className="relative">
-        <textarea
-          ref={ref}
-          value={value}
-          onChange={(e) => {
-            onChange(e.target.value);
-            setCaret(e.target.selectionStart);
-            setActive(0);
-          }}
-          onKeyDown={handleKeyDown}
-          onKeyUp={syncCaret}
-          onClick={syncCaret}
-          onSelect={syncCaret}
-          placeholder={placeholder}
-          rows={rows}
-          className={`${className ?? ""} ${toolbar ? "" : "pb-6"}`}
-        />
-        {!toolbar && (
-        <button
-          type="button"
-          // mousedown에서 막아야 입력창 포커스(휴대폰 자판)가 유지된다
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={startLink}
-          title="다른 메모 연결하기"
-          className="absolute right-2 bottom-2.5 text-[10px] px-1.5 py-0.5 rounded-md bg-white/90 dark:bg-[#242B24]/90 text-[#3D5A3E] dark:text-[#6BA368] shadow-sm hover:bg-[#5B8C5A]/10"
-        >
-          [[ ]] 메모 링크
-        </button>
-        )}
-      </div>
+      <textarea
+        ref={ref}
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setCaret(e.target.selectionStart);
+          setActive(0);
+        }}
+        onKeyDown={handleKeyDown}
+        onKeyUp={syncCaret}
+        onClick={syncCaret}
+        onSelect={syncCaret}
+        placeholder={placeholder}
+        aria-label={label ?? placeholder}
+        rows={rows}
+        className={className ?? "bq-input resize-none"}
+      />
 
       {open && (
-        <div className="mt-1 rounded-xl border border-[#5B8C5A]/40 bg-white dark:bg-[#1A1F1A] overflow-hidden">
-          <p className="px-2.5 pt-1.5 pb-1 text-[10px] text-gray-400 dark:text-gray-500">
-            {wiki.query ? `"${wiki.query}" 메모 찾기` : "연결할 메모를 고르거나, 이어서 검색어를 쳐 보세요"}
+        <div className="mt-1 border border-line bg-paper">
+          <p className="px-3 py-2 text-[13px] text-muted">
+            {wiki.query ? `"${wiki.query}" 메모 찾기` : "이을 메모를 고르거나, 이어서 검색어를 쳐 보세요"}
           </p>
           {results.length === 0 ? (
-            <p className="px-2.5 pb-2 text-xs text-gray-400">찾는 메모가 없어요</p>
+            <p className="px-3 pb-3 text-[14px] text-muted">찾는 메모가 없어요</p>
           ) : (
             results.map((n, i) => (
               <button
@@ -155,40 +153,33 @@ export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId,
                 // mousedown에서 막아야 입력창 포커스·커서가 유지된다
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(n)}
-                className={`block w-full text-left px-2.5 py-1.5 border-t border-gray-100 dark:border-gray-800 ${
-                  i === activeIdx ? "bg-[#5B8C5A]/10" : "hover:bg-gray-50 dark:hover:bg-[#242B24]"
-                }`}
+                className={`block min-h-11 w-full border-t border-hair px-3 py-2 text-left ${i === activeIdx ? "bg-wash" : ""}`}
               >
-                <span className="block text-[10px] text-gray-400 dark:text-gray-500 truncate">
-                  {noteIcon(n)} {noteOriginLabel(n, bookTitleById)}
-                </span>
-                <span className="text-xs text-gray-700 dark:text-gray-300 line-clamp-1 break-all">
-                  {plainNoteText(n.content)}
-                </span>
+                <span className="block truncate text-[13px] text-muted">{noteOriginLabel(n, bookTitleById)}</span>
+                <span className="line-clamp-1 break-all text-[15px] text-ink">{plainNoteText(n.content)}</span>
               </button>
             ))
           )}
         </div>
       )}
 
-      {toolbar && (
-        <div className="flex items-center justify-between gap-2 mt-2">
-          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-            {toolbar.start}
-            <button
-              type="button"
-              // mousedown에서 막아야 입력창 포커스(휴대폰 자판)가 유지된다
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={startLink}
-              title="다른 메모와 잇기 — 입력창에 [[ 를 넣고 메모를 고른다"
-              className="min-h-9 px-2.5 rounded-lg text-xs font-medium text-[#3D5A3E] dark:text-[#6BA368] bg-[#5B8C5A]/10 hover:bg-[#5B8C5A]/20 transition-colors"
-            >
-              🔗 메모 잇기
-            </button>
-          </div>
-          {toolbar.end}
+      <div className="mt-1 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4">
+          {toolbar?.start}
+          <button
+            type="button"
+            // mousedown에서 막아야 입력창 포커스(휴대폰 자판)가 유지된다
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={startLink}
+            title="다른 메모와 잇기 — 입력창에 [[ 를 넣고 메모를 고른다"
+            aria-label="다른 메모와 잇기"
+            className="bq-link text-accent"
+          >
+            [[링크]]
+          </button>
         </div>
-      )}
+        {toolbar?.end}
+      </div>
     </div>
   );
 }

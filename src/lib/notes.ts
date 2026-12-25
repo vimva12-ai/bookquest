@@ -19,19 +19,19 @@ const MAX_PAGES = 20;
 
 async function fetchAllRows<T>(
   page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>
-): Promise<T[]> {
+): Promise<T[] | null> {
   const out: T[] = [];
   for (let i = 0; i < MAX_PAGES; i++) {
     const { data, error } = await page(i * PAGE_SIZE, (i + 1) * PAGE_SIZE - 1);
-    if (error || !data) break;
+    if (error || !data) return null; // 일부만 받고 "이게 전부"라고 하지 않게
     out.push(...(data as T[]));
     if (data.length < PAGE_SIZE) break;
   }
   return out;
 }
 
-// 사용자 메모 전체(책 메모 + 외부 메모 + 일기)와 링크 전체를 조회
-export async function fetchNoteGraph(supabase: SupabaseBrowser, userId: string): Promise<NoteGraph> {
+// 사용자 메모 전체(책 메모 + 외부 메모 + 일기)와 링크 전체를 조회. 끝까지 받지 못하면 null (빈 목록과 헷갈리지 않게)
+export async function fetchNoteGraph(supabase: SupabaseBrowser, userId: string): Promise<NoteGraph | null> {
   const [notes, links] = await Promise.all([
     fetchAllRows<ReadingNote>((from, to) =>
       supabase
@@ -46,7 +46,7 @@ export async function fetchNoteGraph(supabase: SupabaseBrowser, userId: string):
       supabase.from("note_links").select("*").eq("user_id", userId).order("id").range(from, to)
     ),
   ]);
-  return { notes, links };
+  return notes && links ? { notes, links } : null;
 }
 
 // DB는 note_a < note_b 순서만 허용 (중복 방지). uuid 소문자 문자열 비교 = Postgres uuid 정렬 순서

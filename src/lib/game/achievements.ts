@@ -51,7 +51,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     getProgress: (s) => s.hasFirstComplete ? 1 : 0,
   },
   {
-    id: "login_3", title: "습관 만들기", desc: "3일 연속 앱 접속", reward: "+30 Gold",
+    id: "login_3", title: "습관 만들기", desc: "3일 연속 독서", reward: "+30 Gold",
     icon: "📱", total: 3, needsAllLogs: true,
     getProgress: (s) => Math.min(s.loginStreak, 3),
   },
@@ -107,22 +107,22 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 
   // ── 페이지 누적 ──────────────────────────────────────
   {
-    id: "pages_500", title: "첫 번째 이정표", desc: "누적 500p 읽기", reward: "+50 Gold",
+    id: "pages_500", title: "첫 번째 이정표", desc: "누적 500쪽 읽기", reward: "+50 Gold",
     icon: "📄", total: 500,
     getProgress: (s) => Math.min(s.totalPagesRead, 500),
   },
   {
-    id: "pages_1000", title: "천 페이지의 벽", desc: "누적 1,000p 읽기", reward: "캐릭터 외양 변화",
+    id: "pages_1000", title: "천 쪽의 벽", desc: "누적 1,000쪽 읽기", reward: "캐릭터 외양 변화",
     icon: "⭐", total: 1000,
     getProgress: (s) => Math.min(s.totalPagesRead, 1000),
   },
   {
-    id: "pages_5000", title: "만 페이지 돌파", desc: "누적 5,000p 읽기", reward: "칭호: 만권의 지혜",
+    id: "pages_5000", title: "5천 쪽 돌파", desc: "누적 5,000쪽 읽기", reward: "칭호: 만권의 지혜",
     icon: "⭐", total: 5000,
     getProgress: (s) => Math.min(s.totalPagesRead, 5000),
   },
   {
-    id: "pages_10000", title: "독서 마라톤", desc: "누적 10,000p 읽기", reward: "Platinum 투구 + 2000G",
+    id: "pages_10000", title: "독서 마라톤", desc: "누적 10,000쪽 읽기", reward: "Platinum 투구 + 2000G",
     icon: "👑", total: 10000,
     getProgress: (s) => Math.min(s.totalPagesRead, 10000),
   },

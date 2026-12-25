@@ -15,12 +15,6 @@ export function noteKind(n: Pick<ReadingNote, "source" | "book_id">): NoteKind {
 
 export const isJournal = (n: Pick<ReadingNote, "source">) => n.source === "journal";
 
-/** 메모 종류 아이콘: 📖 책 메모 · 📥 외부 메모 · 📔 일기 */
-export function noteIcon(n: Pick<ReadingNote, "source" | "book_id">): string {
-  const kind = noteKind(n);
-  return kind === "journal" ? "📔" : kind === "external" ? "📥" : "📖";
-}
-
 // 기분 5단계 (1=힘듦 … 5=아주 좋음). color는 기분 달력 칸 색
 export const MOODS = [
   { value: 1, emoji: "😣", label: "힘들었어요", color: "#8C9BB5" },
