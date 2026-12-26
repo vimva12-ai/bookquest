@@ -2,6 +2,7 @@
 // - 밖으로 나가는 글이라 일기는 언제나 뺀다 (shareableNotes). 일기에만 붙은 태그도 제목 줄에 넣지 않는다 (shareTags)
 import { dayLabel, noteDate } from "@/lib/journal";
 import { positionLabel } from "@/lib/memo-position";
+import { bodyOf } from "@/lib/rich-text";
 import { noteTags } from "@/lib/tags";
 import { plainNoteText } from "@/lib/wikilinks";
 import type { ReadingNote } from "@/types/database";
@@ -12,8 +13,9 @@ export type ShareFrom = { bookTitle: string } | { tags: string[] };
 export const SHARE_FOOT = "— Book Quest에서 정리 📚";
 const LINE = "──────────"; // 휴대폰 말풍선에서 줄이 넘어가지 않는 길이
 
-export function shareableNotes<T extends Pick<ReadingNote, "source" | "content">>(notes: T[]): T[] {
-  return notes.filter((n) => n.source !== "journal" && plainNoteText(n.content).trim());
+/** 밖으로 내보낼 글이 있는 메모만 (일기와, 글 없이 사진만 있는 메모는 뺀다. 사진은 공유하지 않는다) */
+export function shareableNotes<T extends Pick<ReadingNote, "source" | "content"> & { photos?: string[] }>(notes: T[]): T[] {
+  return notes.filter((n) => n.source !== "journal" && plainNoteText(bodyOf(n)).trim());
 }
 
 /** 고른 태그 중 공유하는 메모에 실제로 붙은 것만 */
@@ -51,4 +53,12 @@ export function buildMemosText(notes: ReadingNote[], from: ShareFrom, bookTitleB
     (n, i) => `${LINE}\n${i + 1}. ${memoHeading(n, from, bookTitleById)}\n\n${plainNoteText(n.content).trim()}`
   );
   return [`${shareHead(from)} 메모 ${notes.length}개`, ...blocks, `${LINE}\n${SHARE_FOOT}`].join("\n\n");
+}
+
+/** 공유 글에서 무엇이 빠지는지 알려 주는 말 (빠지는 것이 없으면 null) */
+export function leftOutLabel(notes: Pick<ReadingNote, "source" | "photos">[]): string | null {
+  const journals = notes.filter((n) => n.source === "journal").length;
+  const photos = notes.some((n) => n.source !== "journal" && n.photos?.length);
+  if (!journals && !photos) return null;
+  return `${[photos && "사진", journals > 0 && `일기 ${journals}개`].filter(Boolean).join("과 ")}${journals > 0 ? "는" : "은"} 공유 글에 넣지 않아요`;
 }

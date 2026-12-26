@@ -14,6 +14,13 @@ export default function manifest(): MetadataRoute.Manifest {
     lang: "ko",
     background_color: "#f5f5f2",
     theme_color: "#f5f5f2",
+    // 휴대폰의 "공유" 목록에 앱을 띄운다 (홈 화면에 설치한 크롬 앱. 안드로이드 APK는 strings.xml의 share_target이 따로 있다)
+    share_target: {
+      action: "/share",
+      method: "POST",
+      enctype: "application/x-www-form-urlencoded",
+      params: { title: "title", text: "text", url: "url" },
+    },
     icons: [
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },

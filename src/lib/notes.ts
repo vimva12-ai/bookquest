@@ -2,6 +2,7 @@
 // supabase 클라이언트는 호출하는 쪽("use client" 컴포넌트의 핸들러/useEffect)에서 넘겨받는다 (Critical Rules #2)
 import type { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { NoteLink, ReadingNote } from "@/types/database";
+import { fetchAllById } from "@/lib/supabase/fetch-all";
 import { noteRef, wikiRefs } from "@/lib/wikilinks";
 import { dayLabel } from "@/lib/journal";
 import { positionLabel } from "@/lib/memo-position";
@@ -13,40 +14,32 @@ export interface NoteGraph {
   links: NoteLink[];
 }
 
-// Supabase는 한 번에 1,000행까지만 돌려준다 → 기록이 그보다 많아져도 오래된 메모·일기가 빠지지 않게 나눠서 끝까지 읽는다
-const PAGE_SIZE = 1000;
-const MAX_PAGES = 20;
-
-async function fetchAllRows<T>(
-  page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>
-): Promise<T[] | null> {
-  const out: T[] = [];
-  for (let i = 0; i < MAX_PAGES; i++) {
-    const { data, error } = await page(i * PAGE_SIZE, (i + 1) * PAGE_SIZE - 1);
-    if (error || !data) return null; // 일부만 받고 "이게 전부"라고 하지 않게
-    out.push(...(data as T[]));
-    if (data.length < PAGE_SIZE) break;
-  }
-  return out;
+// 사용자 메모 전체(책 메모 + 외부 메모 + 일기, 최근에 쓴 것부터)와 링크 전체를 조회.
+// 끝까지 받지 못하면 null (빈 목록과 헷갈리지 않게 — 응답 줄 수 한도는 fetchAllById가 확인한다. Critical Rules #7)
+export async function fetchNoteGraph(supabase: SupabaseBrowser, userId: string): Promise<NoteGraph | null> {
+  const all = (table: "reading_notes" | "note_links") => (afterId: string | null, signal: AbortSignal) => {
+    const q = supabase.from(table).select("*", { count: "exact" }).eq("user_id", userId).order("id").abortSignal(signal);
+    return afterId ? q.gt("id", afterId) : q;
+  };
+  const [notes, links] = await Promise.all([fetchAllById<ReadingNote>(all("reading_notes")), fetchAllById<NoteLink>(all("note_links"))]);
+  if (!notes.complete || !links.complete) return null;
+  return {
+    notes: notes.rows.sort((a, b) => (a.created_at === b.created_at ? (a.id < b.id ? -1 : 1) : a.created_at < b.created_at ? 1 : -1)),
+    links: links.rows,
+  };
 }
 
-// 사용자 메모 전체(책 메모 + 외부 메모 + 일기)와 링크 전체를 조회. 끝까지 받지 못하면 null (빈 목록과 헷갈리지 않게)
-export async function fetchNoteGraph(supabase: SupabaseBrowser, userId: string): Promise<NoteGraph | null> {
-  const [notes, links] = await Promise.all([
-    fetchAllRows<ReadingNote>((from, to) =>
-      supabase
-        .from("reading_notes")
-        .select("*")
-        .eq("user_id", userId)
-        .order("created_at", { ascending: false })
-        .order("id")
-        .range(from, to)
-    ),
-    fetchAllRows<NoteLink>((from, to) =>
-      supabase.from("note_links").select("*").eq("user_id", userId).order("id").range(from, to)
-    ),
-  ]);
-  return notes && links ? { notes, links } : null;
+/** 고정한 메모를 맨 위로 (나중에 고정한 것부터). 나머지 순서는 그대로 — 넘겨받은 목록은 바꾸지 않는다 */
+export function pinnedFirst(notes: ReadingNote[]): ReadingNote[] {
+  const pinned = notes.filter((n) => n.pinned_at).sort((a, b) => (a.pinned_at! < b.pinned_at! ? 1 : -1));
+  return pinned.length === 0 ? notes : [...pinned, ...notes.filter((n) => !n.pinned_at)];
+}
+
+/** 누가 쓴 글인지: 앱에서 직접 쓴 글 / Claude가 적어 준 글 / 그 밖의 앱(피클 등)에서 온 글 */
+export type NoteWriter = "me" | "claude" | "other";
+export function noteWriter(note: ReadingNote): NoteWriter {
+  if (!note.source_app || note.source_app === "manual") return "me";
+  return note.source_app === "claude" ? "claude" : "other";
 }
 
 // DB는 note_a < note_b 순서만 허용 (중복 방지). uuid 소문자 문자열 비교 = Postgres uuid 정렬 순서
@@ -111,6 +104,8 @@ export function buildLinkMap(links: NoteLink[]): Map<string, Set<string>> {
   return map;
 }
 
+export const LOOSE_NOTE = "책 없이 쓴 메모"; // 앱에서 직접 쓴 외부 메모의 이름
+
 // 외부 메모 출처 앱 표시 이름
 const SOURCE_APP_LABELS: Record<string, string> = {
   manual: "직접 입력",
@@ -124,9 +119,10 @@ export function sourceAppLabel(app: string | null): string {
   return SOURCE_APP_LABELS[app] ?? app;
 }
 
-// 메모 한 줄 라벨: 책 메모는 "책 제목 · p.12"(전자책은 "책 제목 · 37%"), 외부 메모는 "외부 · 직접 입력", 일기는 "일기 · 12월 22일 (화)"
+// 메모 한 줄 라벨: 책 메모는 "책 제목 · p.12"(전자책은 "책 제목 · 37%"), 책 없이 쓴 메모는 "책 없이 쓴 메모", 다른 앱에서 온 메모는 "외부 · Claude", 일기는 "일기 · 12월 22일 (화)"
 export function noteOriginLabel(note: ReadingNote, bookTitleById: Map<string, string>): string {
   if (note.source === "journal") return note.record_date ? `일기 · ${dayLabel(note.record_date)}` : "일기";
+  if (note.source === "external" && noteWriter(note) === "me") return LOOSE_NOTE;
   if (note.source === "external") return `외부 · ${sourceAppLabel(note.source_app)}`;
   const title = (note.book_id && bookTitleById.get(note.book_id)) || "삭제된 책";
   const position = positionLabel(note);

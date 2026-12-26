@@ -13,6 +13,9 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { buildLinkMap, fetchNoteGraph, linkNotes, linkWikiTargets, unlinkNotes, type NoteGraph } from "@/lib/notes";
 import { buildRefIndex, plainNoteText, wikiRefs } from "@/lib/wikilinks";
 import { buildTagIndex } from "@/lib/tags";
+import { baseOf, updateNote } from "@/lib/note-save";
+import { setCheck, splitChecklist } from "@/lib/rich-text";
+import { createSerialQueue } from "@/lib/serial-queue";
 import { fetchJournalAi, saveJournalAi } from "@/lib/journal-settings";
 import type { ReadingNote } from "@/types/database";
 
@@ -31,11 +34,23 @@ let backfillStopped = false;
 interface Peer {
   refetch: () => void;
   applyTags: (saved: Map<string, string[]>) => void;
+  applyNote: (id: string, saved: Partial<ReadingNote>) => void;
 }
 const peers = new Set<Peer>();
 
+/** 화면 밖에서 메모가 바뀌었을 때(휴지통에서 되돌리기 등) 떠 있는 화면 모두 다시 받게 한다 */
+export const refetchNotes = () => peers.forEach((p) => p.refetch());
+
+// 체크 칸 저장은 누른 순서대로 하나씩 — 겹치면 뒤의 것이 앞의 것을 모르고 저장하려다 "다른 기기가 고쳤다"가 된다
+const checkQueue = createSerialQueue();
+
 export function useNoteGraph(userId: string) {
-  const [graph, setGraph] = useState<NoteGraph>(EMPTY);
+  const [graph, setGraphState] = useState<NoteGraph>(EMPTY);
+  const latest = useRef<NoteGraph>(EMPTY); // 화면이 다시 그려지기 전에도 최신 목록을 보려고 (체크를 연달아 누를 때)
+  const setGraph = useCallback((next: NoteGraph | ((now: NoteGraph) => NoteGraph)) => {
+    latest.current = typeof next === "function" ? next(latest.current) : next;
+    setGraphState(latest.current);
+  }, []);
   const [loaded, setLoaded] = useState(false); // 한 번이라도 끝까지 받았는지
   const [missed, setMissed] = useState(false); // 마지막 조회가 실패했는지
   const loading = !loaded && !missed;
@@ -57,7 +72,7 @@ export function useNoteGraph(userId: string) {
     if (!g) return;
     setGraph(g);
     setLoaded(true);
-  }, []);
+  }, [setGraph]);
 
   // 마운트 시 1회 로드 (setState는 비동기 콜백 안에서만 → 언마운트 후 반영 방지)
   useEffect(() => {
@@ -112,17 +127,24 @@ export function useNoteGraph(userId: string) {
       ...g,
       notes: g.notes.map((n) => (saved.has(n.id) && n.tags === null ? { ...n, tags: saved.get(n.id)! } : n)),
     }));
-  }, []);
+  }, [setGraph]);
+  // 저장한 칸만 바꿔 넣는다. 화면에 더 새로운 글(rev)이 있으면 글은 그대로 둔다
+  const applyNote = useCallback((id: string, saved: Partial<ReadingNote>) => {
+    setGraph((g) => ({
+      ...g,
+      notes: g.notes.map((n) => (n.id === id && (saved.rev === undefined || saved.rev >= (n.rev ?? 0)) ? { ...n, ...saved } : n)),
+    }));
+  }, [setGraph]);
 
   const me = useRef<Peer | null>(null);
   useEffect(() => {
-    const peer: Peer = { refetch: () => void refetch(), applyTags };
+    const peer: Peer = { refetch: () => void refetch(), applyTags, applyNote };
     me.current = peer;
     peers.add(peer);
     return () => {
       peers.delete(peer);
     };
-  }, [refetch, applyTags]);
+  }, [refetch, applyTags, applyNote]);
 
   const reload = useCallback(async () => {
     peers.forEach((p) => p !== me.current && p.refetch());
@@ -141,6 +163,47 @@ export function useNoteGraph(userId: string) {
       return null;
     },
     [userId, reload]
+  );
+
+  // 본문 속 체크 칸 하나 켜고 끄기. 저장하지 못했으면 보여 줄 말을 돌려준다.
+  // 누른 사이 다른 기기에서 줄이 밀리거나 바뀌었으면 엉뚱한 줄을 켜지 않게 그 줄의 글까지 같을 때만 저장한다
+  const toggleCheck = useCallback(
+    (noteId: string, line: number, text: string, done: boolean): Promise<string | null> =>
+      checkQueue(async () => {
+        const supabase = getSupabaseBrowserClient();
+        const show = ({ content, mood, photos, rev }: ReadingNote) => {
+          const saved = { content, mood, photos, rev };
+          applyNote(noteId, saved); // 저장하는 사이 이 창을 닫았어도, 이어서 저장할 체크가 최신 글을 보게
+          peers.forEach((p) => p !== me.current && p.applyNote(noteId, saved));
+        };
+        let note = latest.current.notes.find((n) => n.id === noteId);
+        for (let i = 0; note && i < 2; i++) {
+          const item = splitChecklist(note.content).find((b) => b.type === "check" && b.line === line);
+          if (item?.type !== "check" || item.text !== text) return "다른 곳에서 글이 바뀌었어요. 다시 확인해 주세요";
+          if (item.done === done) return null;
+          const result = await updateNote(supabase, baseOf(note), { content: setCheck(note.content, line, done)! });
+          if (result.state === "saved") {
+            show(result.note);
+            return null;
+          }
+          if (result.state !== "conflict") break;
+          show(result.theirs);
+          note = result.theirs; // 최신 글로 한 번 더
+        }
+        return "체크를 저장하지 못했어요";
+      }),
+    [applyNote]
+  );
+
+  /** 맨 위에 고정하거나 푼다. 저장하지 못했으면 false */
+  const setPinned = useCallback(
+    (note: ReadingNote, on: boolean): Promise<boolean> =>
+      checkQueue(async () => {
+        const result = await updateNote(getSupabaseBrowserClient(), baseOf(note), { pinned_at: on ? new Date().toISOString() : null });
+        if (result.state === "saved") peers.forEach((p) => p.applyNote(note.id, { pinned_at: result.note.pinned_at }));
+        return result.state === "saved";
+      }),
+    []
   );
 
   const linkMap = useMemo(() => buildLinkMap(graph.links), [graph.links]);
@@ -248,6 +311,8 @@ export function useNoteGraph(userId: string) {
     reload,
     linkRefs,
     toggleLink,
+    toggleCheck,
+    setPinned,
   };
 }
 

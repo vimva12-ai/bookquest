@@ -4,7 +4,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/ui/Icon";
-import { moodInfo } from "@/lib/journal";
+import { emptyJournalText, moodInfo } from "@/lib/journal";
 import { noteOriginLabel } from "@/lib/notes";
 import type { TimelineDay, TimelineFilter } from "@/lib/record/timeline";
 import { plainNoteText } from "@/lib/wikilinks";
@@ -35,7 +35,7 @@ export function DayEvents({ day, filter = "all", hideJournal, bookTitleById, onO
     <div className="pt-1">
       {show("journal") && day.journal && !hideJournal && (
         <EventRow icon="record" title="일기" meta={moodInfo(day.journal.mood)?.label} onClick={() => onOpenDay(day.date)}>
-          {plainNoteText(day.journal.content).trim() || "기분만 남긴 날이에요"}
+          {plainNoteText(day.journal.content).trim() || emptyJournalText(day.journal)}
         </EventRow>
       )}
       {show("reading") &&
@@ -61,7 +61,7 @@ export function DayEvents({ day, filter = "all", hideJournal, bookTitleById, onO
             key={m.id}
             icon="notes"
             title={noteOriginLabel(m, bookTitleById)}
-            meta={timeOf(m.created_at)}
+            meta={[m.photos?.length && `사진 ${m.photos.length}`, timeOf(m.created_at)].filter(Boolean).join(" · ")}
             onClick={() => onOpenNote(m.id)}
           >
             {plainNoteText(m.content)}

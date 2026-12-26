@@ -22,8 +22,8 @@ android {
         minSdk 26
         targetSdk 36
         // 앱(위젯·설정)이 바뀌면 올린다. 화면은 웹이라 웹만 바뀌면 올릴 필요 없다
-        versionCode 2
-        versionName '1.0.1'
+        versionCode 3
+        versionName '1.0.2'
         // 위젯이 책 목록을 읽어 오는 사이트 (res/values/strings.xml의 launch_url과 같은 곳)
         buildConfigField 'String', 'SITE_URL', '"https://bookquest.vimva12.workers.dev"'
     }

@@ -8,7 +8,7 @@ import { useState } from "react";
 import { ShareTextSheet } from "@/components/notes/ShareTextSheet";
 import { Icon } from "@/components/ui/Icon";
 import { Empty } from "@/components/ui/kit";
-import { buildMemosText, memoHeading, shareTags, shareableNotes, type ShareFrom } from "@/lib/thread-share";
+import { buildMemosText, leftOutLabel, memoHeading, shareTags, shareableNotes, type ShareFrom } from "@/lib/thread-share";
 import { plainNoteText } from "@/lib/wikilinks";
 import type { ReadingNote } from "@/types/database";
 
@@ -30,9 +30,9 @@ interface Draft {
 const drafts = new Map<string, Draft>();
 
 export function ThreadMemosModal({ notes, tags, bookId, bookTitleById, onClose }: Props) {
-  const [{ memos, journals, titles }] = useState(() => ({
+  const [{ memos, leftOut, titles }] = useState(() => ({
     memos: shareableNotes(notes),
-    journals: notes.filter((n) => n.source === "journal").length,
+    leftOut: leftOutLabel(notes),
     titles: bookTitleById,
   }));
   const textOf = (list: ReadingNote[]) => {
@@ -81,8 +81,8 @@ export function ThreadMemosModal({ notes, tags, bookId, bookTitleById, onClose }
       onEdit={(t) => update({ ...draft, edited: t === made ? null : t })}
       onClose={onClose}
     >
-      {journals > 0 && <p className="mb-2 text-[13px] text-muted">일기 {journals}개는 공유 글에 넣지 않아요</p>}
-      {memos.length === 0 && <Empty>일기만 있어서 공유할 메모가 없어요</Empty>}
+      {leftOut && <p className="mb-2 text-[13px] text-muted">{leftOut}</p>}
+      {memos.length === 0 && <Empty>공유할 글이 있는 메모가 없어요</Empty>}
       {memos.length > 1 && (
         <div className="border-y border-line">
           <button

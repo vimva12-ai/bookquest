@@ -56,13 +56,14 @@ interface Props {
   onOpenBook: (bookId: string) => void;
   onBack?: () => void; // 있으면 제목 앞에 뒤로 버튼 (오늘 화면에서 통계로 바로 온 경우)
   onAddBook?: () => void;
+  onMemoChange?: () => void; // 여기서 책 메모의 체크를 바꾸면 오늘·책 상세의 메모도 맞춘다
   active?: boolean; // 지금 보이는 화면인지. 책 상세에 갔다가 돌아오면 그사이 쓴 메모를 다시 읽는다
 }
 
 export function RecordTab({
-  userId, books, logs, titles, today, view, onViewChange, date: picked, onDateChange, onOpenBook, onBack, onAddBook, active = true,
+  userId, books, logs, titles, today, view, onViewChange, date: picked, onDateChange, onOpenBook, onBack, onAddBook, onMemoChange, active = true,
 }: Props) {
-  const { notes, linkMap, noteById, refIndex, tagIndex, taggingIds, autoTag, journalAi, setJournalAi, loading, failed, reload, linkRefs, toggleLink } =
+  const { notes, linkMap, noteById, refIndex, tagIndex, taggingIds, autoTag, journalAi, setJournalAi, loading, failed, reload, linkRefs, toggleLink, toggleCheck } =
     useNoteGraph(userId);
   const date = picked && picked < today ? picked : today;
   const [dateOpen, setDateOpen] = useState(false);
@@ -117,6 +118,16 @@ export function RecordTab({
     const message = await toggleLink(pickerNoteId, targetId, currentlyLinked);
     if (message) setToast(message);
   }
+
+  async function handleCheck(noteId: string, line: number, text: string, done: boolean) {
+    const message = await checkNote(noteId, line, text, done);
+    if (message) setToast(message);
+  }
+  const checkNote: typeof toggleCheck = async (noteId, ...item) => {
+    const message = await toggleCheck(noteId, ...item);
+    if (!message && noteById.get(noteId)?.source === "book") onMemoChange?.();
+    return message;
+  };
 
   return (
     <div>
@@ -184,6 +195,7 @@ export function RecordTab({
             reload={reload}
             autoTag={autoTag}
             onOpenNote={setDetailId}
+            onCheck={handleCheck}
             onToast={setToast}
           />
 
@@ -269,6 +281,8 @@ export function RecordTab({
           bookTitleById={bookTitleById}
           tagIndex={tagIndex}
           onLink={setPickerNoteId}
+          onCheck={checkNote}
+          onOpenDay={openDay}
           onClose={() => setDetailId(null)}
         />
       )}

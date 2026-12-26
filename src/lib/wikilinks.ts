@@ -6,6 +6,7 @@
 //   (본문에서 [[ ]]를 지워도 연결은 남는다 — 해제는 🔗 연결 화면에서)
 // - 대상 메모를 고칠 때 표시 글자는 바뀌지 않는다 (id로 찾으므로 링크는 계속 동작)
 
+import { plainChecks } from "@/lib/rich-text";
 import type { ReadingNote } from "@/types/database";
 
 export const WIKI_REF_LEN = 8;
@@ -32,9 +33,14 @@ export function parseWikiSegments(content: string): WikiSegment[] {
   return out;
 }
 
-// [[표시|id]] → 표시 (목록 미리보기·공유 문구·검색용)
+// [[표시|id]] → 표시, 체크 줄 "- [ ] 우유" → "☐ 우유" (목록 미리보기·공유 문구·검색용)
 export function plainNoteText(content: string): string {
-  return content.replace(WIKI_RE, (_m, label: string) => label);
+  return plainChecks(content.replace(WIKI_RE, (_m, label: string) => label));
+}
+
+// [[표시|id]] → [[표시]] — 백업 글용 (다른 앱에서는 id를 쓸 수 없다. 체크 줄은 그대로 둔다)
+export function wikiLabels(content: string): string {
+  return content.replace(WIKI_RE, (_m, label: string) => `[[${label}]]`);
 }
 
 // 본문이 가리키는 메모 id 앞 8자 목록

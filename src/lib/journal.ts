@@ -92,3 +92,7 @@ export function noteDate(n: Pick<ReadingNote, "source" | "record_date" | "create
   if (n.source === "journal" && n.record_date) return n.record_date;
   return toLocalDateStr(new Date(n.created_at));
 }
+
+/** 글 없이 남긴 일기를 목록에서 보여 줄 말 */
+export const emptyJournalText = (note: Pick<ReadingNote, "photos">) =>
+  note.photos?.length ? `사진 ${note.photos.length}장을 남긴 날이에요` : "기분만 남긴 날이에요";

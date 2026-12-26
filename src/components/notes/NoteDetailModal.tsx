@@ -3,12 +3,14 @@
 //   각 항목에 "이 메모가 언급"(언급함) / "이 메모를 언급"(언급됨) / 아직 note_links에 없으면 "연결 전" 표시
 // - 같은 태그 메모 = 태그가 겹치는 메모 (위 연결과 겹치면 뺀다)
 // - "공유"는 지금 보는 메모 하나를 공유한다 (ShareNoteButton. 일기에는 없다)
-// - 수정·삭제·책으로 옮기기는 넘겨받은 것만 보인다 (useNoteWindows가 넘긴다. 기록 탭은 보기·연결만). 일기는 기록 탭에서 고친다
+// - 체크 칸은 여기서 바로 켜고 끈다. 사진은 본문 아래에 모두 보이고, 누르면 크게 본다
+// - 수정·삭제·고정·책으로 옮기기는 넘겨받은 것만 보인다 (useNoteWindows가 넘긴다. 기록 탭은 보기·연결만). 일기는 기록 탭에서 고친다
 // - 화면 안에서 이동한 기록을 쌓아 "이전 메모"나 휴대폰 뒤로로 돌아간다
 // - 책 메모 창(z 50) 위, 메모 연결 창(z 60) 아래 → 기본 z 55
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { PhotoGallery } from "@/components/notes/NotePhotos";
 import { NoteRow } from "@/components/notes/NoteRow";
 import { NoteText } from "@/components/notes/NoteText";
 import { NoteToast } from "@/components/notes/NoteToast";
@@ -20,6 +22,7 @@ import { MoreLink, RowButton, SectionHead, Sheet } from "@/components/ui/kit";
 import { useBackEntries } from "@/lib/back-stack";
 import { noteKind } from "@/lib/journal";
 import { positionLabel } from "@/lib/memo-position";
+import { bodyOf } from "@/lib/rich-text";
 import { friendlyNoteDate, notesMentioning } from "@/lib/notes";
 import { noteTags, tagRelated } from "@/lib/tags";
 import { noteRef, wikiRefs } from "@/lib/wikilinks";
@@ -42,6 +45,9 @@ interface Props {
   onOpenBook?: (bookId: string) => void; // 책 상세 열기
   onTagClick?: (tag: string) => void; // 그 태그 메모 찾기
   onBookTagClick?: (bookId: string) => void; // 그 책 메모만 보기
+  onCheck?: (noteId: string, line: number, text: string, done: boolean) => Promise<string | null>; // 체크 칸 켜고 끄기 (실패하면 보여 줄 말)
+  onPin?: (note: ReadingNote, on: boolean) => void; // 맨 위에 고정·풀기
+  onOpenDay?: (date: string) => void; // 일기: 그날의 기록 열기
   z?: number;
 }
 
@@ -73,11 +79,16 @@ export function NoteDetailModal({
   onOpenBook,
   onTagClick,
   onBookTagClick,
+  onCheck,
+  onPin,
+  onOpenDay,
   z = 55,
 }: Props) {
   const [visited, setVisited] = useState<string[]>([noteId]);
   // 보는 중에 지운 메모는 건너뛰고 그 앞에 보던 메모로 돌아간다
   const trail = visited.filter((id) => noteById.has(id));
+  // 지운 메모는 지나온 길에서도 뺀다 — 되돌렸을 때 보던 화면이 갑자기 그 메모로 바뀌지 않게
+  if (trail.length > 0 && trail.length < visited.length) setVisited(trail);
   const note = trail.length > 0 ? noteById.get(trail[trail.length - 1]) : undefined;
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState<{ noteId: string; message: string } | null>(null); // 복사했어요 등 (그 메모를 보는 동안만, 잠깐)
@@ -145,7 +156,11 @@ export function NoteDetailModal({
   const canMove = Boolean(onMove) && kind === "external";
   const canDelete = Boolean(onDelete) && kind !== "journal";
   const canOpenBook = Boolean(onOpenBook) && Boolean(bookId) && bookTitleById.has(bookId!);
-  const hasMenu = canMove || canDelete || canOpenBook;
+  // 고정·체크 저장은 supabase-migration-memo-tools.sql을 실행한 DB에서만 (그 전에는 칸이 없다)
+  const canPin = Boolean(onPin) && kind !== "journal" && note.pinned_at !== undefined;
+  const canCheck = Boolean(onCheck) && note.rev !== undefined;
+  const hasMenu = canPin || canMove || canDelete || canOpenBook;
+  const text = bodyOf(note);
 
   function pickMenu(run: () => void) {
     setMenuOpen(false);
@@ -164,7 +179,7 @@ export function NoteDetailModal({
         )}
         <div className="flex min-h-11 items-center justify-between gap-2 text-[13px] text-muted">
           <span>
-            {[friendlyNoteDate(note.created_at), position, kind === "book" && (note.is_public ? "공개" : "나만 보기")]
+            {[friendlyNoteDate(note.created_at), position, note.pinned_at && "고정됨", kind === "book" && (note.is_public ? "공개" : "나만 보기")]
               .filter(Boolean)
               .join(" · ")}
           </span>
@@ -175,9 +190,25 @@ export function NoteDetailModal({
           )}
         </div>
 
-        <p className="mt-2 whitespace-pre-wrap break-words text-[17px] leading-[1.8]">
-          <NoteText content={note.content} refIndex={refIndex} onOpen={go} />
-        </p>
+        {text.trim() !== "" && (
+          <div className="mt-2 whitespace-pre-wrap break-words text-[17px] leading-[1.8]">
+            <NoteText
+              content={text}
+              refIndex={refIndex}
+              onOpen={go}
+              lines
+              onCheck={
+                canCheck
+                  ? async (line, item, done) => {
+                      const message = await onCheck!(note.id, line, item, done);
+                      if (message) setNotice({ noteId: note.id, message });
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        )}
+        <PhotoGallery photos={note.photos} className="mt-4" />
         <TagChips
           bookTag={noteBookTag(note, bookTitleById) || undefined}
           onBookTagClick={onBookTagClick && bookId ? () => onBookTagClick(bookId) : undefined}
@@ -188,7 +219,14 @@ export function NoteDetailModal({
         />
 
         {kind === "journal" ? (
-          <p className="mt-5 text-[13px] text-muted">일기는 나만 볼 수 있어요. 고치거나 지우려면 기록 화면에서 그날을 열어 주세요.</p>
+          onOpenDay && note.record_date ? (
+            <button type="button" onClick={() => onOpenDay(note.record_date!)} className="bq-outline mt-6 w-full">
+              <Icon name="record" size={18} />
+              이날 기록 열기
+            </button>
+          ) : (
+            <p className="mt-5 text-[13px] text-muted">일기는 나만 볼 수 있어요. 고치거나 지우려면 기록 화면에서 그날을 열어 주세요.</p>
+          )
         ) : (
           <div className="mt-6 flex gap-2">
             {canEdit && (
@@ -249,6 +287,14 @@ export function NoteDetailModal({
 
       {menuOpen && (
         <Sheet title="메모 관리" z={z + 5} onClose={() => setMenuOpen(false)}>
+          {canPin && (
+            <RowButton
+              icon="pin"
+              title={note.pinned_at ? "고정 풀기" : "맨 위에 고정"}
+              sub={note.pinned_at ? undefined : "노트와 책 메모 목록에서 맨 위에 보여요"}
+              onClick={() => pickMenu(() => onPin!(note, !note.pinned_at))}
+            />
+          )}
           {canMove && (
             <RowButton
               icon="move"

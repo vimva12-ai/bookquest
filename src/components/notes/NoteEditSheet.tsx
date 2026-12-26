@@ -2,15 +2,21 @@
 // - 책 메모는 위치·공개 여부까지, 외부 메모는 본문과 태그만 고친다. 일기는 기록 탭에서 고친다
 // - 태그 칸을 건드리지 않으면 태그를 보내지 않는다 (아직 없으면 AI가 채우도록)
 // - 고친 뒤 저장하지 않고 닫으려 하면 한 번 물어본다
+// - 고치기 시작했을 때의 글(base)을 적어 두고, 그사이 다른 기기에서 먼저 고쳤으면 덮어쓰지 않고 두 글을 보여 준다 (ConflictSheet)
 "use client";
 
 import { useRef, useState } from "react";
+import { ConflictSheet } from "@/components/notes/ConflictSheet";
 import { PositionInput } from "@/components/notes/PositionInput";
 import { VisibilityButton } from "@/components/notes/VisibilityButton";
 import { WikiTextarea } from "@/components/notes/WikiTextarea";
 import type { NoteGraphState } from "@/components/notes/useNoteGraph";
+import { useWritingTools } from "@/components/notes/useWritingTools";
 import { Sheet } from "@/components/ui/kit";
 import { parsePosition, positionInputOf, usualUnit, type MemoPosition, type PositionUnit } from "@/lib/memo-position";
+import { PHOTO_ONLY_TEXT, bodyOf } from "@/lib/rich-text";
+import { baseOf, mergePhotos, mergeTexts, samePhotos, updateNote, type NoteBase } from "@/lib/note-save";
+import { appendPhotoText } from "@/lib/photo-text";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { cleanTags } from "@/lib/tags";
 import type { ReadingNote } from "@/types/database";
@@ -30,9 +36,12 @@ export function NoteEditSheet({ note, graph, bookTitleById, onSaved, onClose, z 
   const [start, setStart] = useState(() => {
     const position = positionInputOf(note);
     const unit: PositionUnit = position.unit ?? usualUnit(graph.notes.filter((n) => n.book_id === note.book_id));
-    return { content: note.content, position: position.text, unit, isPublic: note.is_public, tags: (note.tags ?? []).join(" ") };
+    return { content: bodyOf(note), photos: note.photos ?? [], position: position.text, unit, isPublic: note.is_public, tags: (note.tags ?? []).join(" ") };
   });
+  const [base, setBase] = useState<NoteBase>(() => baseOf(note)); // 화면의 note는 고치는 사이에도 새 값으로 바뀐다
+  const [conflict, setConflict] = useState<ReadingNote | null>(null); // 다른 기기에서 먼저 저장한 글
   const [content, setContent] = useState(start.content);
+  const [photos, setPhotos] = useState(start.photos);
   const [positionText, setPositionText] = useState(start.position);
   const [unit, setUnit] = useState<PositionUnit>(start.unit);
   const [isPublic, setIsPublic] = useState(start.isPublic);
@@ -42,8 +51,23 @@ export function NoteEditSheet({ note, graph, bookTitleById, onSaved, onClose, z 
   const [message, setMessage] = useState("");
   const [askDiscard, setAskDiscard] = useState(false);
 
+  const writing = useWritingTools({
+    userId: note.user_id,
+    photos,
+    canAttach: note.photos !== undefined,
+    onAddPhoto: (path) => setPhotos((now) => [...now, path]),
+    onRemovePhoto: (path) => setPhotos((now) => now.filter((x) => x !== path)),
+    onReadText: (text) => setContent((now) => appendPhotoText(now, text)),
+    onNotice: setMessage,
+    busy: saving,
+    z: z + 5,
+  });
+  const canSave = (content.trim() !== "" || photos.length > 0) && !writing.uploading && !saving;
+
   const dirty =
     content !== start.content ||
+    !samePhotos(photos, start.photos) ||
+    writing.uploading ||
     positionText !== start.position ||
     (unit !== start.unit && positionText.trim() !== "") ||
     isPublic !== start.isPublic ||
@@ -56,8 +80,9 @@ export function NoteEditSheet({ note, graph, bookTitleById, onSaved, onClose, z 
     return false; // 이 창은 그대로 있다
   }
 
-  async function handleSave() {
-    if (!content.trim() || savingRef.current) return;
+  // over: 내 글로 덮어쓰기로 했을 때 그 위에 저장할, 다른 기기의 글
+  async function handleSave(over?: ReadingNote) {
+    if (!canSave || savingRef.current) return;
     const position = isBook ? parsePosition(unit, positionText) : { page: null, percent: null };
     if ("error" in position) {
       setMessage(position.error);
@@ -67,16 +92,16 @@ export function NoteEditSheet({ note, graph, bookTitleById, onSaved, onClose, z 
     setSaving(true);
     setMessage("");
     try {
-      await saveEdit(position);
+      await saveEdit(position, over);
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
   }
 
-  async function saveEdit(position: MemoPosition) {
+  async function saveEdit(position: MemoPosition, over?: ReadingNote) {
     const supabase = getSupabaseBrowserClient();
-    const text = content.trim();
+    const text = content.trim() || PHOTO_ONLY_TEXT;
     // 바꾼 칸만 보낸다 — 수정하는 사이 다른 기기에서 비공개로 돌렸거나 위치를 고친 것을 옛 값으로 되돌리지 않게
     const positionChanged = positionText !== start.position || (unit !== start.unit && positionText.trim() !== "");
     // 태그 칸 마이그레이션 전이면(undefined) 보내지 않고, 태그 입력을 건드리지 않았으면 그대로 둔다 (NULL이면 AI가 채움)
@@ -86,7 +111,9 @@ export function NoteEditSheet({ note, graph, bookTitleById, onSaved, onClose, z 
     const retagForPublic = isBook && note.tags !== undefined && !tagsChanged && isPublic && !start.isPublic;
     const newTags = tagsChanged ? { tags: cleanTags(tags.split(/[\s,#]+/)) } : retagForPublic ? { tags: null } : {};
     const values: Partial<ReadingNote> = {
-      ...(content !== start.content ? { content: text } : {}),
+      // 덮어쓰기면 비교 창에서 고른 글과 사진을 모두 보낸다 (두 기기의 것이 섞이거나, 못 본 글이 공개되지 않게)
+      ...(over || content !== start.content ? { content: text } : {}),
+      ...((over ? over.photos !== undefined : !samePhotos(photos, start.photos)) ? { photos } : {}),
       ...(isBook && positionChanged ? { page: position.page } : {}),
       // percent 칸이 아직 없는 DB(undefined)에서는 퍼센트를 적었을 때만 보낸다
       ...(isBook && positionChanged && (note.percent !== undefined || position.percent !== null) ? { percent: position.percent } : {}),
@@ -94,15 +121,24 @@ export function NoteEditSheet({ note, graph, bookTitleById, onSaved, onClose, z 
       ...(isBook && (!isPublic || !start.isPublic) ? { is_public: isPublic } : {}),
       ...newTags,
     };
+    let saved = { content, photos };
     if (dirty && Object.keys(values).length > 0) {
-      const query = supabase.from("reading_notes").update(values).eq("id", note.id);
-      // 다른 기기에서 다른 책으로 옮긴 메모를 예전 화면에서 덮어쓰지 않게
-      const { data, error } = await (isBook ? query.eq("book_id", note.book_id!) : query.eq("source", "external")).select("id");
-      if (error || !data?.length) {
-        // 고친 글을 잃지 않게 창은 닫지 않는다
-        setMessage(error ? "수정하지 못했어요. 잠시 뒤 다시 눌러 주세요" : "다른 곳에서 이미 옮겼거나 지운 메모예요");
+      const result = await updateNote(supabase, over ? baseOf(over) : base, values);
+      if (result.state === "conflict") {
+        setConflict(result.theirs);
         return;
       }
+      if (result.state !== "saved") {
+        // 고친 글을 잃지 않게 창은 닫지 않는다
+        setConflict(null);
+        setMessage(
+          result.state === "gone" ? "다른 곳에서 이미 옮겼거나 지운 메모예요. 필요한 글은 복사해 두세요" : "수정하지 못했어요. 잠시 뒤 다시 눌러 주세요"
+        );
+        return;
+      }
+      setConflict(null);
+      setBase(baseOf(result.note));
+      saved = { content: bodyOf(result.note), photos: result.note.photos ?? [] }; // 다른 기기에서 고친 칸과 합쳐 저장됐을 수 있다
     }
     const failed = await graph.linkRefs(note.id, text);
     await graph.reload();
@@ -113,8 +149,20 @@ export function NoteEditSheet({ note, graph, bookTitleById, onSaved, onClose, z 
       return;
     }
     // 글은 저장됐지만 잇지 못한 [[링크]]가 있다 → 창을 남겨 알려 준다 (다시 저장하면 다시 잇는다)
-    setStart({ content, position: positionText, unit, isPublic, tags });
+    setContent(saved.content);
+    setPhotos(saved.photos);
+    setStart({ ...saved, position: positionText, unit, isPublic, tags });
     setMessage("저장했어요. [[링크]] 일부는 잇지 못했어요");
+  }
+
+  // 두 글을 이어서 쓰는 칸에 넣는다. 이제부터는 다른 기기의 글을 고치는 것으로 본다 (저장은 직접 누른다)
+  function mergeWith(theirs: ReadingNote) {
+    setContent(mergeTexts(bodyOf(theirs), content));
+    setPhotos(samePhotos(photos, start.photos) ? (theirs.photos ?? []) : mergePhotos(theirs.photos, photos));
+    setStart({ ...start, content: bodyOf(theirs), photos: theirs.photos ?? [] });
+    setBase(baseOf(theirs));
+    setConflict(null);
+    setMessage("두 글을 이어 붙였어요. 확인하고 저장해 주세요");
   }
 
   return (
@@ -132,7 +180,9 @@ export function NoteEditSheet({ note, graph, bookTitleById, onSaved, onClose, z 
         placeholder="남겨 두고 싶은 문장이나 생각을 적어 보세요"
         rows={7}
         className={MEMO_TEXTAREA}
+        tools={writing.tools}
       />
+      {writing.photoRow}
       {isBook && (
         <div className="flex min-h-[68px] flex-wrap items-center justify-between gap-x-3 border-t border-hair py-2.5">
           <PositionInput unit={unit} text={positionText} onUnitChange={setUnit} onTextChange={setPositionText} />
@@ -156,10 +206,23 @@ export function NoteEditSheet({ note, graph, bookTitleById, onSaved, onClose, z 
           {message}
         </p>
       )}
-      <button type="button" onClick={handleSave} disabled={!content.trim() || saving} className="bq-btn mt-5 w-full">
+      <button type="button" onClick={() => handleSave()} disabled={!canSave} className="bq-btn mt-5 w-full">
         {saving ? "저장하는 중…" : "메모 저장하기"}
       </button>
 
+      {writing.windows}
+      {conflict && (
+        <ConflictSheet
+          key={`${conflict.id}-${conflict.rev}`} // 비교하는 사이 또 바뀌었으면 덮어쓸지 처음부터 다시 묻는다
+          mine={{ content, photos }}
+          theirs={conflict}
+          busy={saving}
+          onMerge={() => mergeWith(conflict)}
+          onOverwrite={() => handleSave(conflict)}
+          onClose={() => setConflict(null)}
+          z={z + 5}
+        />
+      )}
       {askDiscard && (
         <Sheet title="고친 내용을 버릴까요?" variant="confirm" z={z + 5} onClose={() => setAskDiscard(false)}>
           <p className="text-muted">저장하지 않은 내용은 사라져요. 원래 메모는 그대로 남아요.</p>

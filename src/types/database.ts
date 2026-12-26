@@ -124,7 +124,22 @@ export interface ReadingNote {
   // 일기만: 그 일기의 날짜(로컬 YYYY-MM-DD)와 기분 1~5. supabase-migration-journal.sql 적용 전에는 칸이 없어 undefined
   record_date?: string | null;
   mood?: number | null;
+  // 아래 셋은 supabase-migration-memo-tools.sql 적용 전에는 칸이 없어 undefined
+  pinned_at?: string | null; // 맨 위에 고정한 시각
+  rev?: number; // 글·기분·사진이 바뀔 때마다 DB가 1씩 올린다. 열었을 때의 rev 그대로일 때만 고쳐서 다른 기기의 글을 덮지 않는다
+  photos?: string[]; // 붙인 사진의 Storage 경로 (src/lib/note-photos.ts)
   created_at: string;
+}
+
+// 지운 메모·일기 (note_trash). 메모를 지우면 DB 트리거가 넣는다. 30일이 지나면 완전히 지운다
+export interface TrashedNote {
+  id: string;
+  user_id: string;
+  note: ReadingNote;
+  links: string[];
+  book_title: string | null;
+  photos: string[];
+  deleted_at: string;
 }
 
 // AI 주간 회고 (weekly_reviews). 주(월요일 시작)마다 1개

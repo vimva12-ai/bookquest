@@ -1,18 +1,23 @@
-// 이 파일이 하는 일: 설정 창 — 화면 밝기, 일기를 AI에 보낼지, Claude 연결, Android 위젯, 크레딧
+// 이 파일이 하는 일: 설정 창 — 화면 밝기, 일기를 AI에 보낼지, 기록 관리(파일로 백업·휴지통), Claude 연결, Android 위젯, 크레딧
 "use client";
 
 import { useEffect, useState } from "react";
 import { ClaudeConnectModal } from "@/components/notes/ClaudeConnectModal";
+import { TrashSheet } from "@/components/notes/TrashSheet";
+import { BackupSheet } from "@/components/ui/BackupSheet";
 import { CreditsModal } from "@/components/ui/CreditsModal";
 import { RowButton, Segment, Sheet } from "@/components/ui/kit";
 import { WidgetConnectModal } from "@/components/WidgetConnectModal";
 import { readJournalAi, saveJournalAi } from "@/lib/journal-settings";
+import { useMemoTools } from "@/lib/memo-tools";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { applyTheme } from "@/lib/theme";
+import type { Book } from "@/types/database";
 
-type Panel = "claude" | "widget" | "credits";
+type Panel = "claude" | "widget" | "credits" | "backup" | "trash";
 
-export function SettingsSheet({ userId, onClose }: { userId: string; onClose: () => void }) {
+export function SettingsSheet({ userId, books, onRestored, onClose }: { userId: string; books: Book[]; onRestored?: () => void; onClose: () => void }) {
+  const hasTrash = useMemoTools() === true;
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   const [panel, setPanel] = useState<Panel | null>(null);
   const [journalAi, setJournalAi] = useState<boolean | null>(null); // null = 불러오는 중
@@ -95,11 +100,15 @@ export function SettingsSheet({ userId, onClose }: { userId: string; onClose: ()
           </div>
         )}
 
+        <RowButton title="파일로 백업" sub="메모·일기·독서 기록을 이 기기에 내려받기" onClick={() => setPanel("backup")} />
+        {hasTrash && <RowButton title="휴지통" sub="삭제한 기록은 30일 동안 복원할 수 있어요" onClick={() => setPanel("trash")} />}
         <RowButton title="Claude 연결" sub="연결 만들기 · 주소 복사 · 끊기" onClick={() => setPanel("claude")} />
         {isAndroid && <RowButton title="Android 위젯" sub="홈 화면 위젯에 읽는 중인 책 보이기" onClick={() => setPanel("widget")} />}
         <RowButton title="크레딧과 도서 정보 출처" onClick={() => setPanel("credits")} />
       </Sheet>
 
+      {panel === "backup" && <BackupSheet userId={userId} onClose={() => setPanel(null)} />}
+      {panel === "trash" && <TrashSheet userId={userId} books={books} onRestored={onRestored} onClose={() => setPanel(null)} />}
       {panel === "claude" && <ClaudeConnectModal userId={userId} onClose={() => setPanel(null)} />}
       {panel === "widget" && <WidgetConnectModal userId={userId} onClose={() => setPanel(null)} />}
       {panel === "credits" && <CreditsModal onClose={() => setPanel(null)} />}

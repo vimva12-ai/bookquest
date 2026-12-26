@@ -1,5 +1,6 @@
 // 이 파일이 하는 일: 메모 하나를 공유하는 "공유" 버튼 (메모 상세)
-// - 일기는 밖으로 공유하지 않으므로 버튼 자체를 그리지 않는다 (shareableNotes)
+// - 일기는 밖으로 공유하지 않고 글 없이 사진만 있는 메모는 보낼 글이 없으므로 버튼 자체를 그리지 않는다 (shareableNotes)
+// - 사진은 보내지 않는다 → 사진이 있는 메모면 버튼 이름이 "글만 공유"다
 // - 공유 창이 없어서 복사했거나 공유하지 못했을 때만 onNotice로 알린다. 안내를 어디에 띄울지는 부르는 쪽이 정한다
 "use client";
 
@@ -36,7 +37,7 @@ export function ShareNoteButton({ note, bookTitleById, onNotice, className = "bq
   return (
     <button type="button" onClick={handleShare} className={className}>
       <Icon name="share" size={18} />
-      공유
+      {note.photos?.length ? "글만 공유" : "공유"}
     </button>
   );
 }

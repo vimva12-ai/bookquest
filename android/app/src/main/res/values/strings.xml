@@ -8,6 +8,11 @@
     <string name="asset_statements" translatable="false">
         [{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://bookquest.vimva12.workers.dev\" } }]
     </string>
+    <!-- 다른 앱에서 "공유"를 눌렀을 때 보이는 이름과, 받은 글을 보낼 곳 (웹 src/app/manifest.ts의 share_target과 같게) -->
+    <string name="share_label">Book Quest 메모</string>
+    <string name="share_target" translatable="false">
+        { \"action\": \"https://bookquest.vimva12.workers.dev/share\", \"method\": \"POST\", \"enctype\": \"application/x-www-form-urlencoded\", \"params\": { \"title\": \"title\", \"text\": \"text\" } }
+    </string>
     <string name="widget_name">읽는 중인 책</string>
     <string name="widget_description">읽는 중인 책과 진행도를 보여 줘요</string>
 </resources>

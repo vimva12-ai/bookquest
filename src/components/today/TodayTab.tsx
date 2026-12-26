@@ -2,15 +2,16 @@
 // 서버가 먼저 그리는 화면이라 날짜는 today prop만 쓴다 (렌더 중에 new Date()를 부르지 않는다 — CLAUDE.md "날짜 처리 규칙")
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { BookMark, Icon, type IconName } from "@/components/ui/Icon";
 import { Cover, Empty, MoreLink, RowButton, SectionHead, Track } from "@/components/ui/kit";
 import { QuestList } from "@/components/adventure/QuestList";
+import { NO_BOOK_SLOT, SHARED_SLOT, hasDraft } from "@/components/notes/memo-draft";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useDateOfInstant } from "@/components/record/useToday";
 import { daysBetween, parseLocalDate, weekStartOf } from "@/lib/date";
-import { addDaysStr } from "@/lib/journal";
-import { sourceAppLabel } from "@/lib/notes";
+import { addDaysStr, emptyJournalText } from "@/lib/journal";
+import { noteWriter, sourceAppLabel } from "@/lib/notes";
 import { positionLabel } from "@/lib/memo-position";
 import { bookPercent, byRecent, lastLogByBook, todayGoal } from "@/lib/reading/progress";
 import { randomPastNote } from "@/lib/record/timeline";
@@ -32,6 +33,7 @@ interface Props {
   onOpenBook: (bookId: string) => void;
   onLog: (book: Book) => void;
   onMemo: (book: Book, startWriting?: boolean) => void;
+  onQuickMemo: (slot: string) => void; // 책 없이 바로 쓰는 메모 (slot = 임시 저장 칸)
   onOpenNote: (noteId: string) => void;
   onOpenLibrary: () => void;
   onOpenRecord: (view: "journal" | "timeline" | "review") => void;
@@ -142,6 +144,8 @@ export function TodayTab(p: Props) {
         <WeekBars days={week} selected={day} onSelect={setPicked} />
       </section>
 
+      <QuickMemoRows userId={p.userId} onOpen={p.onQuickMemo} />
+
       {/* 읽는 중 */}
       <section className="border-t-2 border-ink">
         <SectionHead title="읽는 중" count={reading.length > 0 ? `${reading.length}권` : undefined}>
@@ -206,6 +210,37 @@ export function TodayTab(p: Props) {
         </section>
       )}
     </>
+  );
+}
+
+/* ─── 빠른 메모 (쓰다 만 글이 있으면 이어 쓰기) ─────────── */
+// 다른 탭에서 쓴 초안은 storage 이벤트로 안다 (이 탭에서 쓴 것은 메모 창이 닫힐 때 이 화면이 다시 그려지며 읽는다)
+const onOtherTab = (changed: () => void) => {
+  window.addEventListener("storage", changed);
+  return () => window.removeEventListener("storage", changed);
+};
+
+function QuickMemoRows({ userId, onOpen }: { userId: string; onOpen: (slot: string) => void }) {
+  // 임시 저장은 이 기기에만 있어서 서버가 그린 화면에서는 늘 "없음"으로 시작한다. 메모 창이 닫히면 이 화면도 다시 그려져 새로 읽는다
+  const memo = useSyncExternalStore(onOtherTab, () => hasDraft(userId, NO_BOOK_SLOT), () => false);
+  const shared = useSyncExternalStore(onOtherTab, () => hasDraft(userId, SHARED_SLOT), () => false);
+  return (
+    <div className="border-t border-hair">
+      {shared && <QuickRow draft onClick={() => onOpen(SHARED_SLOT)}>공유받은 글 이어 쓰기</QuickRow>}
+      <QuickRow draft={memo} onClick={() => onOpen(NO_BOOK_SLOT)}>
+        {memo ? "쓰던 메모 이어 쓰기" : "떠오른 생각을 적어 두세요"}
+      </QuickRow>
+    </div>
+  );
+}
+
+function QuickRow({ draft, onClick, children }: { draft: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className="flex min-h-[54px] w-full items-center gap-3 border-b border-hair text-left last:border-b-0">
+      <Icon name="record" size={19} className="text-accent" />
+      <span className={`min-w-0 flex-1 text-[15px] ${draft ? "font-semibold" : "text-muted"}`}>{children}</span>
+      {draft && <span className="flex-none text-[12px] text-muted">임시 저장</span>}
+    </button>
   );
 }
 
@@ -307,7 +342,7 @@ function TodayEvents(p: Props & { notes: ReadingNote[]; todayByBook: Map<string,
     });
   }
   const journal = notes.find((n) => n.source === "journal");
-  if (journal) events.push({ key: "journal", icon: "record", title: "오늘의 일기", text: plainNoteText(journal.content), onClick: () => p.onOpenRecord("journal") });
+  if (journal) events.push({ key: "journal", icon: "record", title: "오늘의 일기", text: plainNoteText(journal.content).trim() || emptyJournalText(journal), onClick: () => p.onOpenRecord("journal") });
 
   const memos = [...bookNotes.filter((n) => dateOf(n.created_at) === today), ...notes.filter((n) => n.source === "external")].sort((a, b) =>
     a.created_at < b.created_at ? 1 : -1
@@ -316,9 +351,9 @@ function TodayEvents(p: Props & { notes: ReadingNote[]; todayByBook: Map<string,
     events.push({
       key: n.id,
       icon: "notes",
-      title: n.book_id ? `${titleOf(n.book_id)} 메모` : `${sourceAppLabel(n.source_app)} 메모`,
+      title: n.book_id ? `${titleOf(n.book_id)} 메모` : noteWriter(n) === "me" ? "메모" : `${sourceAppLabel(n.source_app)} 메모`,
       text: plainNoteText(n.content),
-      at: positionLabel(n) ?? undefined,
+      at: [positionLabel(n), n.photos?.length && `사진 ${n.photos.length}`].filter(Boolean).join(" · ") || undefined,
       onClick: () => p.onOpenNote(n.id),
     });
   }

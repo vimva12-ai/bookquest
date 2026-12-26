@@ -8,7 +8,7 @@ import { useMemo, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { SectionHead } from "@/components/ui/kit";
 import { MoodFace } from "@/components/record/MoodFace";
-import { dayLabel, moodInfo, noteDate } from "@/lib/journal";
+import { dayLabel, emptyJournalText, moodInfo, noteDate } from "@/lib/journal";
 import { noteOriginLabel } from "@/lib/notes";
 import { daysBetween, pastMoments, randomPastNote, type TimelineDay } from "@/lib/record/timeline";
 import { tagRelated } from "@/lib/tags";
@@ -77,7 +77,7 @@ export function PastMe({ date, today, days, notes, journal, tagIndex, noteById, 
                   </span>
                   <span className={`min-w-0 ${QUOTE}`}>
                     {mood && <span className="sr-only">기분 {mood.label}. </span>}
-                    {text ? `“${text}”` : "기분만 남긴 날이에요"}
+                    {text ? `“${text}”` : emptyJournalText(day.journal)}
                   </span>
                 </button>
               )}
@@ -151,7 +151,7 @@ export function PastMe({ date, today, days, notes, journal, tagIndex, noteById, 
                 <span className="flex-none text-accent">#{shared[0]}</span>
               </span>
               <span className="mt-1 line-clamp-2 text-[16px] leading-[1.75]">
-                {plainNoteText(note.content).trim() || "기분만 남긴 날이에요"}
+                {plainNoteText(note.content).trim() || emptyJournalText(note)}
               </span>
             </button>
           ))}

@@ -1,14 +1,27 @@
 // 이 파일이 하는 일: [[ 를 치면 다른 메모를 찾아 [[링크]]로 넣어주는 메모 입력창
 // - 목록은 입력창 바로 아래에 (모달·스크롤 안에서 잘리지 않게 absolute가 아니라 일반 흐름으로) 보여준다
-// - 휴대폰 한글 자판에서 [ 입력이 번거로워서 입력창 아래 줄의 "[[링크]]" 버튼으로도 시작할 수 있다
-//   toolbar로 그 줄의 왼쪽·오른쪽에 넣을 것(사진 버튼·저장 버튼 등)을 넘긴다
+// - 입력창 아래에 도구 줄이 있다: [넘겨받은 tools(사진 붙이기·글자 읽기)] [체크] [[[링크]]] — 폭 320px에서도 한 줄
+//   휴대폰 한글 자판에서 [ 입력이 번거로워서 "[[링크]]" 버튼으로도 시작할 수 있다
+// - "체크" 버튼은 커서가 있는 줄을 할 일("- [ ] ")로 바꾸고, 할 일에서 줄을 바꾸면 다음 줄도 할 일이 된다 (src/lib/rich-text.ts)
 // - 한글 조합 중 Enter는 무시한다 (조합 확정용 Enter가 항목 선택으로 먹히지 않게)
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Icon, type IconName } from "@/components/ui/Icon";
+import { bodyOf, continueChecklist, toggleChecklist, type TextEdit } from "@/lib/rich-text";
 import { findWikiQuery, makeWikiToken, plainNoteText } from "@/lib/wikilinks";
-import { noteOriginLabel } from "@/lib/notes";
+import { friendlyNoteDate, noteOriginLabel } from "@/lib/notes";
 import type { ReadingNote } from "@/types/database";
+
+/** 도구 줄의 버튼 하나 */
+export interface WritingTool {
+  key: string;
+  icon: IconName;
+  label: string;
+  name?: string; // 화면 읽기 프로그램용 긴 이름
+  onClick: () => void;
+  disabled?: boolean;
+}
 
 interface Props {
   value: string;
@@ -19,15 +32,14 @@ interface Props {
   placeholder?: string;
   rows?: number;
   className?: string;
-  // 입력창 아래 줄: [start] [[[링크]]] ··· [end]  (예: 사진 버튼 / 저장 버튼)
-  toolbar?: { start?: ReactNode; end?: ReactNode };
+  tools?: WritingTool[]; // 도구 줄 앞쪽에 넣을 것 (useWritingTools)
   autoFocus?: boolean; // 열리자마자 커서를 글 끝에 둔다
   label?: string; // 화면 읽기 프로그램용 이름
 }
 
 const MAX_RESULTS = 6;
 
-export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId, placeholder, rows = 3, className, toolbar, autoFocus, label }: Props) {
+export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId, placeholder, rows = 3, className, tools = [], autoFocus, label }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
@@ -100,6 +112,16 @@ export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId,
     placeCaret(at + insert.length);
   }
 
+  function applyEdit(edit: TextEdit) {
+    onChange(edit.value);
+    placeCaret(edit.caret);
+  }
+
+  function handleCheck() {
+    const el = ref.current;
+    applyEdit(toggleChecklist(value, el?.selectionStart ?? value.length, el?.selectionEnd ?? value.length));
+  }
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (!open || e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown" && results.length) {
@@ -124,9 +146,12 @@ export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId,
         ref={ref}
         value={value}
         onChange={(e) => {
-          onChange(e.target.value);
-          setCaret(e.target.selectionStart);
           setActive(0);
+          const at = e.target.selectionStart;
+          const next = continueChecklist(value, e.target.value, at);
+          if (next) return applyEdit(next);
+          onChange(e.target.value);
+          setCaret(at);
         }}
         onKeyDown={handleKeyDown}
         onKeyUp={syncCaret}
@@ -155,31 +180,42 @@ export function WikiTextarea({ value, onChange, notes, bookTitleById, excludeId,
                 onClick={() => pick(n)}
                 className={`block min-h-11 w-full border-t border-hair px-3 py-2 text-left ${i === activeIdx ? "bg-wash" : ""}`}
               >
-                <span className="block truncate text-[13px] text-muted">{noteOriginLabel(n, bookTitleById)}</span>
-                <span className="line-clamp-1 break-all text-[15px] text-ink">{plainNoteText(n.content)}</span>
+                <span className="flex justify-between gap-3 text-[13px] text-muted">
+                  <span className="min-w-0 truncate">{noteOriginLabel(n, bookTitleById)}</span>
+                  {n.source !== "journal" && <span className="flex-none">{friendlyNoteDate(n.created_at)}</span>}
+                </span>
+                <span className="line-clamp-1 break-all text-[15px] text-ink">{plainNoteText(bodyOf(n)).trim() || `사진 ${n.photos?.length ?? 0}장`}</span>
               </button>
             ))
           )}
         </div>
       )}
 
-      <div className="mt-1 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4">
-          {toolbar?.start}
-          <button
-            type="button"
-            // mousedown에서 막아야 입력창 포커스(휴대폰 자판)가 유지된다
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={startLink}
-            title="다른 메모와 잇기 — 입력창에 [[ 를 넣고 메모를 고른다"
-            aria-label="다른 메모와 잇기"
-            className="bq-link text-accent"
-          >
-            [[링크]]
-          </button>
-        </div>
-        {toolbar?.end}
+      <div className="flex">
+        {tools.map((t) => (
+          <ToolButton key={t.key} icon={t.icon} label={t.label} name={t.name} onClick={t.onClick} disabled={t.disabled} />
+        ))}
+        <ToolButton icon="checklist" label="할 일" name="커서가 있는 줄을 할 일로 바꾸기" onClick={handleCheck} keepFocus />
+        <ToolButton icon="link" label="메모 연결" name="다른 메모와 잇기" onClick={startLink} keepFocus />
       </div>
     </div>
+  );
+}
+
+// keepFocus: 눌러도 입력창 초점(휴대폰 자판)이 유지되게 mousedown에서 막는다
+function ToolButton({ icon, label, name, onClick, disabled, keepFocus }: Omit<WritingTool, "key"> & { keepFocus?: boolean }) {
+  return (
+    <button
+      type="button"
+      onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={name}
+      title={name}
+      className="flex min-h-[58px] min-w-0 flex-1 flex-col items-center justify-center gap-[3px] text-[13px] text-muted active:opacity-65 disabled:opacity-45"
+    >
+      <Icon name={icon} size={19} />
+      {label}
+    </button>
   );
 }

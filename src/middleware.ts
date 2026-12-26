@@ -16,9 +16,11 @@ const PUBLIC_PATHS = ["/login", "/auth/callback"];
 // 로그인 쿠키 없이 호출되는 경로 — 세션 갱신·리다이렉트를 건너뛴다
 // /api/mcp: Claude 커넥터(토큰 인증은 route에서), /.well-known: 커넥터 클라이언트의 탐색 요청이 /login HTML로 리다이렉트되지 않게
 const BYPASS_PATHS = ["/api/mcp", "/.well-known/"];
+// 휴대폰 공유로 온 글(POST). 여기서 /login으로 보내면 글이 사라진다 — 받은 글은 화면이 적어 두고 로그인한 뒤에 쓴다
+const SHARE_PATH = "/share";
 
 export async function middleware(request: NextRequest) {
-  if (BYPASS_PATHS.some((p) => request.nextUrl.pathname.startsWith(p))) {
+  if (request.nextUrl.pathname === SHARE_PATH || BYPASS_PATHS.some((p) => request.nextUrl.pathname.startsWith(p))) {
     return NextResponse.next();
   }
 

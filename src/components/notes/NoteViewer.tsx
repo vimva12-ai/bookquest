@@ -14,9 +14,10 @@ interface Props {
   open: { kind: "note"; id: string } | { kind: "book"; bookId: string };
   onClose: () => void;
   onMemoChange?: () => void;
+  onOpenDay?: (date: string) => void; // 일기 상세에서 그날의 기록으로
 }
 
-export function NoteViewer({ userId, books, open, onClose, onMemoChange }: Props) {
+export function NoteViewer({ userId, books, open, onClose, onMemoChange, onOpenDay }: Props) {
   const graph = useNoteGraph(userId);
   const isNote = open.kind === "note";
   const { windows, bookTitleById, openDetail } = useNoteWindows({
@@ -26,6 +27,7 @@ export function NoteViewer({ userId, books, open, onClose, onMemoChange }: Props
     initialNoteId: isNote ? open.id : undefined,
     onDetailClosed: isNote ? onClose : undefined,
     onMemoChange,
+    onOpenDay,
   });
 
   return (

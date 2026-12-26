@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { ShareTextSheet } from "@/components/notes/ShareTextSheet";
-import { shareTags, type ShareFrom } from "@/lib/thread-share";
+import { leftOutLabel, shareTags, shareableNotes, type ShareFrom } from "@/lib/thread-share";
 import {
   buildShareText,
   enoughToSummarize,
@@ -69,7 +69,7 @@ function requestDraft(job: Job): Promise<Draft | { error: string }> {
 
 export function ThreadSummaryModal({ notes, tags, bookId, bookTitleById, onClose }: Props) {
   // 여는 순간의 메모로 고정한다 (자동 태그가 도착해 묶음이 바뀌어도 AI를 다시 부르지 않게)
-  const [{ job, journals, total, enough }] = useState(() => {
+  const [{ job, leftOut, total, enough }] = useState(() => {
     const picked = summaryNotes(notes);
     const sentTags = bookId ? [] : shareTags(tags, picked);
     const bookTitles = [...new Set(picked.map((n) => (n.book_id ? bookTitleById.get(n.book_id) : null)))].filter(
@@ -83,8 +83,7 @@ export function ThreadSummaryModal({ notes, tags, bookId, bookTitleById, onClose
       tags: sentTags,
       toText: (result) => buildShareText(result, from, bookTitles),
     };
-    const journalCount = notes.filter((n) => n.source === "journal").length;
-    return { job: made, journals: journalCount, total: notes.length - journalCount, enough: enoughToSummarize(picked) };
+    return { job: made, leftOut: leftOutLabel(notes), total: shareableNotes(notes).length, enough: enoughToSummarize(picked) };
   });
   const [draft, setDraft] = useState<Draft | null>(() => drafts.get(job.key) ?? null);
   const [attempt, setAttempt] = useState(0);
@@ -141,7 +140,7 @@ export function ThreadSummaryModal({ notes, tags, bookId, bookTitleById, onClose
       onEdit={edit}
       onClose={onClose}
     >
-      {journals > 0 && <p className="mb-2 text-[13px] text-muted">일기 {journals}개는 공유 글에 넣지 않아요</p>}
+      {leftOut && <p className="mb-2 text-[13px] text-muted">{leftOut}</p>}
       {draft && (draft.result.used < total || draft.result.clipped) && (
         <p className="mb-2 text-[13px] text-muted">
           {draft.result.used < total && `메모 ${total}개 중 ${draft.result.used}개로 요약했어요. `}
@@ -149,7 +148,7 @@ export function ThreadSummaryModal({ notes, tags, bookId, bookTitleById, onClose
         </p>
       )}
       {!enough && (
-        <p className={center}>{total === 0 ? "일기만 있어서 요약할 메모가 없어요" : "메모가 짧아서 요약할 내용이 부족해요"}</p>
+        <p className={center}>{total === 0 ? "요약할 글이 있는 메모가 없어요" : "메모가 짧아서 요약할 내용이 부족해요"}</p>
       )}
       {busy && (
         <p role="status" className={`animate-pulse ${draft ? "text-[14px] text-muted" : center}`}>

@@ -170,7 +170,7 @@ export function BookDetail(p: Props) {
             <button key={n.id} type="button" onClick={() => p.onOpenNote(n.id)} className="block w-full border-b border-hair py-[18px] text-left last:border-0">
               <span className="flex justify-between gap-3 text-[13px] text-muted">
                 <span>{positionLabel(n) ?? "위치 없음"}</span>
-                <span>{friendlyNoteDate(n.created_at)}</span>
+                <span>{[n.photos?.length && `사진 ${n.photos.length}`, friendlyNoteDate(n.created_at)].filter(Boolean).join(" · ")}</span>
               </span>
               <span className="mt-1.5 line-clamp-4 whitespace-pre-line text-base leading-[1.75]">{plainNoteText(n.content)}</span>
               {tags.length > 0 && <span className="mt-1.5 block text-sm text-accent">{tags.map((t) => `#${t}`).join("  ")}</span>}

@@ -23,6 +23,8 @@ import {
 } from "@/lib/game/unpaid";
 import { trySave } from "@/lib/supabase/try-save";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { SHARED_SLOT, addToDraft } from "@/components/notes/memo-draft";
+import { moveShared, rememberUser } from "@/lib/shared-note";
 import { getLevelFromExp } from "@/lib/game/exp";
 import { toLocalDateStr } from "@/lib/date";
 import { useToday } from "@/components/record/useToday";
@@ -63,6 +65,8 @@ const loadAchievementsTab = () => import("@/components/tabs/AchievementsTab");
 const loadStatsTab = () => import("@/components/tabs/StatsTab"); // RecordTab이 나중에 불러오는 것을 미리 받아 둔다
 const loadMemoModal = () => import("@/components/tabs/MemoModal");
 const loadNoteViewer = () => import("@/components/notes/NoteViewer");
+const loadQuickMemo = () => import("@/components/notes/QuickMemo");
+const loadUndoDelete = () => import("@/components/notes/UndoDelete");
 const loadSettings = () => import("@/components/ui/SettingsSheet");
 const loadWidgetConnect = () => import("@/components/WidgetConnectModal");
 
@@ -84,6 +88,8 @@ const AchievementsTab = dynamic(() => loadAchievementsTab().then((m) => m.Achiev
 const nothingYet = () => null; // (next/dynamic의 설정은 { } 로 바로 적어야 한다 — 변수로 넘기면 빌드 오류)
 const MemoModal = dynamic(() => loadMemoModal().then((m) => m.MemoModal), { loading: nothingYet });
 const NoteViewer = dynamic(() => loadNoteViewer().then((m) => m.NoteViewer), { loading: nothingYet });
+const QuickMemo = dynamic(() => loadQuickMemo().then((m) => m.QuickMemo), { loading: nothingYet });
+const UndoDelete = dynamic(() => loadUndoDelete().then((m) => m.UndoDelete), { loading: nothingYet });
 const SettingsSheet = dynamic(() => loadSettings().then((m) => m.SettingsSheet), { loading: nothingYet });
 const WidgetConnectModal = dynamic(() => loadWidgetConnect().then((m) => m.WidgetConnectModal), { loading: nothingYet });
 
@@ -159,6 +165,7 @@ export function AppShell({
   const [recorded, setRecorded] = useState<RecordedReading | null>(null); // 능력치 상승·완독·레벨 업 화면
   const [memoOpen, setMemoOpen] = useState<{ bookId: string; startWriting: boolean } | null>(null);
   const [viewer, setViewer] = useState<{ kind: "note"; id: string } | { kind: "book"; bookId: string } | null>(null);
+  const [quickSlot, setQuickSlot] = useState<string | null>(null); // 빠른 메모·공유받은 글 창 (임시 저장 칸 이름)
   const [toast, setToast] = useState<{ text: string; sub?: string } | null>(null);
 
   // 저장하는 동안 화면이 다시 그려져도 항상 최신 값으로 계산하려고 ref로도 들고 있는다
@@ -185,6 +192,22 @@ export function AppShell({
     }, 0);
     return () => clearTimeout(timer);
   }, [openWidgetConnect]);
+
+  // 다른 앱에서 "공유"로 보낸 글(/share가 적어 둔 것)이 있으면 메모 창에 넣어 연다 — 저장은 직접 누른다
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      rememberUser(userId);
+      const { moved, failed } = moveShared(userId, (text) => addToDraft(userId, SHARED_SLOT, text));
+      if (moved > 0) setQuickSlot(SHARED_SLOT);
+      if (failed > 0) setToast({ text: "공유받은 글을 넣지 못했어요. 기기의 저장 공간을 비우고 앱을 다시 열어 주세요" });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [userId]);
+  // 휴지통의 30일 지난 기록과 어디에도 붙지 않은 사진 치우기 (첫 화면이 다 뜬 뒤에, 새로고침 전까지 한 번)
+  useEffect(() => {
+    const timer = setTimeout(() => void import("@/lib/note-trash").then((m) => m.cleanOldTrash()).catch(() => {}), 8000);
+    return () => clearTimeout(timer);
+  }, []);
 
   // ── 화면 이동 ──
   const [routes, setRoutes] = useState<Route[]>([{ screen: "today" }]);
@@ -224,6 +247,10 @@ export function AppShell({
   const openLog = useCallback((book: Book) => setLoggingBookId(book.id), []);
   const openMemo = useCallback((book: Book, startWriting = false) => setMemoOpen({ bookId: book.id, startWriting }), []);
   const openStats = useCallback(() => open({ screen: "record", view: "stats", date: null, pushed: true }), [open]);
+  const openDay = useCallback(
+    (date: string) => open({ screen: "record", view: "journal", date: date >= today ? null : date, pushed: true }),
+    [open, today]
+  );
   const openShop = useCallback((slot?: EquipmentSlot) => open({ screen: "shop", slot }), [open]);
   const openAchievements = useCallback(() => open({ screen: "achievements" }), [open]);
 
@@ -232,7 +259,7 @@ export function AppShell({
     const timer = setTimeout(() => {
       // 미리 받기는 실패해도 괜찮다(오프라인·배포 직후 등) — 탭을 열 때 다시 받는다
       for (const load of [
-        loadMemoModal, loadRecordTab, loadStatsTab, loadNotesTab, loadNoteViewer,
+        loadMemoModal, loadRecordTab, loadStatsTab, loadNotesTab, loadNoteViewer, loadQuickMemo,
         loadAdventureTab, loadShopTab, loadAchievementsTab, loadSettings,
       ]) {
         (load() as Promise<unknown>).catch(() => {});
@@ -966,7 +993,7 @@ export function AppShell({
         {/* 오늘은 항상 맨 아래에 있다 */}
         <div {...shown("today")}>
           <TodayTab
-            active={route.screen === "today" && !memoOpen && !viewer}
+            active={route.screen === "today" && !memoOpen && !viewer && !quickSlot && !settingsOpen}
             userId={userId}
             books={books}
             logs={logs}
@@ -979,6 +1006,7 @@ export function AppShell({
             onOpenBook={openBook}
             onLog={openLog}
             onMemo={openMemo}
+            onQuickMemo={setQuickSlot}
             onOpenNote={(id) => setViewer({ kind: "note", id })}
             onOpenLibrary={() => goTab("library")}
             onOpenRecord={(view) => open({ screen: "record", view, date: null, pushed: true })}
@@ -1044,6 +1072,7 @@ export function AppShell({
                   onDateChange={(date) => updateRecord({ date })}
                   onOpenBook={openBook}
                   onAddBook={() => goTab("library")}
+                  onMemoChange={refreshNotes}
                   active={!hidden}
                   onBack={r.pushed ? back : undefined}
                 />
@@ -1062,6 +1091,7 @@ export function AppShell({
               onOpenMap={() => open({ screen: "notes", view: "map" })}
               onBack={back}
               onOpenBook={openBook}
+              onOpenDay={openDay}
             />
           </div>
         )}
@@ -1138,15 +1168,24 @@ export function AppShell({
       )}
 
       {viewer && (
-        <NoteViewer userId={userId} books={books} open={viewer} onClose={() => setViewer(null)} onMemoChange={refreshNotes} />
+        <NoteViewer userId={userId} books={books} open={viewer} onClose={() => setViewer(null)} onMemoChange={refreshNotes} onOpenDay={(date) => {
+          setViewer(null);
+          openDay(date);
+        }} />
       )}
 
-      {settingsOpen && <SettingsSheet userId={userId} onClose={() => setSettingsOpen(false)} />}
+      {quickSlot && (
+        <QuickMemo key={quickSlot} userId={userId} books={books} slot={quickSlot} onNotice={(text) => setToast({ text })} onClose={() => setQuickSlot(null)} />
+      )}
+
+      {settingsOpen && <SettingsSheet userId={userId} books={books} onRestored={refreshNotes} onClose={() => setSettingsOpen(false)} />}
+
+      <UndoDelete onChange={refreshNotes} />
 
       {widgetConnectOpen && <WidgetConnectModal userId={userId} onClose={() => setWidgetConnectOpen(false)} />}
 
       {toast && (
-        <Toast z={45}>
+        <Toast z={quickSlot ? 90 : 45}>
           <b className="min-w-0">{toast.text}</b>
           {toast.sub && <span className="flex-none text-[13px]">{toast.sub}</span>}
         </Toast>

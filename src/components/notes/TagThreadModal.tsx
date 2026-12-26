@@ -10,6 +10,7 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
+import { PhotoGallery } from "@/components/notes/NotePhotos";
 import { NoteText } from "@/components/notes/NoteText";
 import { SheetFooter } from "@/components/notes/SheetFooter";
 import { TagChips } from "@/components/notes/TagChips";
@@ -21,6 +22,7 @@ import { Empty, Segment, Sheet } from "@/components/ui/kit";
 import { dayLabel, moodInfo, noteDate, noteKind } from "@/lib/journal";
 import { positionLabel } from "@/lib/memo-position";
 import { buildBookPlaces, buildBookThread, buildTagThread, threadGapLabel, type ThreadMode, type ThreadOrder } from "@/lib/tag-thread";
+import { bodyOf } from "@/lib/rich-text";
 import { noteTags, topTags } from "@/lib/tags";
 import type { ReadingNote } from "@/types/database";
 
@@ -222,12 +224,15 @@ export function TagThreadModal({ notes, refIndex, bookTitleById, initialTags, bo
                           <Icon name="right" size={15} />
                         </button>
                       </div>
-                      <p
-                        onClick={() => onOpen(note.id)}
-                        className="cursor-pointer whitespace-pre-wrap break-words text-[16px] leading-[1.8]"
-                      >
-                        <NoteText content={note.content} refIndex={refIndex} onOpen={onOpen} />
-                      </p>
+                      {bodyOf(note).trim() !== "" && (
+                        <p
+                          onClick={() => onOpen(note.id)}
+                          className="cursor-pointer whitespace-pre-wrap break-words text-[16px] leading-[1.8]"
+                        >
+                          <NoteText content={note.content} refIndex={refIndex} onOpen={onOpen} />
+                        </p>
+                      )}
+                      <PhotoGallery photos={note.photos} className="mt-2.5" />
                       <TagChips
                         bookTag={noteBookTag(note, bookTitleById) || undefined}
                         tags={noteTags(note)}

@@ -11,6 +11,7 @@ import { MoveToBookModal } from "@/components/notes/MoveToBookModal";
 import { NoteDetailModal } from "@/components/notes/NoteDetailModal";
 import { NoteEditSheet } from "@/components/notes/NoteEditSheet";
 import { NoteToast } from "@/components/notes/NoteToast";
+import { offerUndo } from "@/components/notes/UndoDelete";
 import type { NoteGraphState } from "@/components/notes/useNoteGraph";
 import { Empty, Sheet } from "@/components/ui/kit";
 import { usualUnit, type MemoPosition } from "@/lib/memo-position";
@@ -32,6 +33,7 @@ interface Options {
   onOpenBook?: (bookId: string) => void;
   onTagClick?: (tag: string) => void;
   onBookTagClick?: (bookId: string) => void;
+  onOpenDay?: (date: string) => void; // 일기 상세에서 그날의 기록으로
 }
 
 export function useNoteWindows({
@@ -45,6 +47,7 @@ export function useNoteWindows({
   onOpenBook,
   onTagClick,
   onBookTagClick,
+  onOpenDay,
 }: Options) {
   const { notes, linkMap, noteById, refIndex, tagIndex, taggingIds, loading, reload, toggleLink } = graph;
   const bookTitleById = useMemo(() => new Map(books.map((b) => [b.id, b.title])), [books]);
@@ -109,13 +112,28 @@ export function useNoteWindows({
       setToast("삭제하지 못했어요");
       return;
     }
-    setToast(data?.length ? "메모를 지웠어요" : GONE);
+    if (!data?.length) setToast(GONE);
+    else if (note.rev !== undefined) offerUndo(note.id, "메모"); // 휴지통이 있는 DB
+    else setToast("메모를 지웠어요");
     if (moved?.noteId === note.id) setMoved(null); // 지운 메모는 되돌릴 수 없다
     // 이어진 메모를 따라왔으면 상세가 그 앞 메모로 돌아간다. 돌아갈 메모가 없으면 닫는다
     if (closeAfterDelete) closeDetail();
     await reload();
     if (note.source === "book") onMemoChange?.();
   }
+
+  async function handlePin(note: ReadingNote, on: boolean) {
+    const ok = await graph.setPinned(note, on);
+    setToast(!ok ? "바꾸지 못했어요. 잠시 뒤 다시 눌러 주세요" : on ? "맨 위에 고정했어요" : "고정을 풀었어요");
+    if (ok && note.source === "book") onMemoChange?.();
+  }
+
+  // 체크를 바꾸면 뒤에 있는 책 상세·오늘 화면의 메모도 맞춘다
+  const handleCheck: NoteGraphState["toggleCheck"] = async (noteId, ...item) => {
+    const message = await graph.toggleCheck(noteId, ...item);
+    if (!message && noteById.get(noteId)?.source === "book") onMemoChange?.();
+    return message;
+  };
 
   // 외부 메모 → 책 메모. 외부 메모일 때만 바뀌므로 다른 기기에서 이미 옮겼거나 지웠으면 0줄이 된다
   async function handleMove(noteId: string, book: Book, position: MemoPosition): Promise<string | null> {
@@ -167,7 +185,7 @@ export function useNoteWindows({
       .eq("source", "book")
       .eq("book_id", book.id)
       .select("id");
-    setToast(!error && data?.length ? "외부 메모로 되돌렸어요" : "되돌리지 못했어요");
+    setToast(!error && data?.length ? "책으로 옮기기 전으로 되돌렸어요" : "되돌리지 못했어요");
     await reload();
     onMemoChange?.();
   }
@@ -216,6 +234,9 @@ export function useNoteWindows({
           onOpenBook={leaveDetail(onOpenBook)}
           onTagClick={leaveDetail(onTagClick)}
           onBookTagClick={leaveDetail(onBookTagClick)}
+          onOpenDay={leaveDetail(onOpenDay)}
+          onCheck={handleCheck}
+          onPin={(note, on) => void handlePin(note, on)}
           onClose={closeDetail}
           z={z + 5}
         />
@@ -259,7 +280,11 @@ export function useNoteWindows({
       {deleting && (
         <Sheet title="이 메모를 지울까요?" variant="confirm" z={z + 10} busy={busy} onClose={() => setDeleting(null)}>
           <p className="line-clamp-3 break-words border-l-2 border-line pl-3 leading-[1.75] text-muted">{plainNoteText(deleting.content)}</p>
-          <p className="mt-3 text-[14px] text-muted">지운 메모는 되돌릴 수 없어요. 다른 메모와의 연결도 함께 사라져요.</p>
+          <p className="mt-3 text-[14px] text-muted">
+            {deleting.rev !== undefined
+              ? "휴지통에 30일 동안 남아 있어서 되돌릴 수 있어요."
+              : "지운 메모는 되돌릴 수 없어요. 다른 메모와의 연결도 함께 사라져요."}
+          </p>
           <div className="mt-5 grid grid-cols-2 gap-2">
             <button type="button" onClick={() => setDeleting(null)} disabled={busy} className="bq-outline">
               취소

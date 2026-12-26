@@ -251,18 +251,21 @@ let scrollLocks = 0;
 
 const FOCUSABLE = 'a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
 
-// Tab 키로 옮겨 다닐 때 뒤 화면으로 나가지 않고 창 안에서 돈다
+// Tab 키로 옮겨 다닐 때 뒤 화면으로 나가지 않고 창 안에서 돈다. 창 위에 뜬 알림의 버튼("되돌리기")은 창의 맨 뒤에 이어진 것으로 본다
 function keepFocusInside(e: KeyboardEvent, box: HTMLElement) {
-  const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
-  const first = items[0];
-  const last = items.at(-1);
-  if (!first || !last) return e.preventDefault();
+  const seen = (el: HTMLElement) => el.getClientRects().length > 0;
+  const inBox = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(seen);
+  const items = [...inBox, ...[...document.querySelectorAll<HTMLElement>("[data-toast] button:not(:disabled)")].filter(seen)];
+  if (items.length === 0) return e.preventDefault();
+  const at = items.indexOf(document.activeElement as HTMLElement);
   const now = document.activeElement;
-  const outside = !box.contains(now) || now === box;
-  if (e.shiftKey ? outside || now === first : !box.contains(now) || now === last) {
-    e.preventDefault();
-    (e.shiftKey ? last : first).focus();
-  }
+  if (at === -1 && box.contains(now) && (now !== box || !e.shiftKey)) return; // 방금 열린 창(창 자체에 초점) 등 — 브라우저가 다음 칸으로 간다
+  const step = e.shiftKey ? -1 : 1;
+  // 창 안에서 창 안으로 가는 것은 브라우저에 맡긴다
+  if (at >= 0 && at < inBox.length && at + step >= 0 && at + step < inBox.length) return;
+  e.preventDefault();
+  const next = at === -1 ? (e.shiftKey ? items.length - 1 : 0) : (at + step + items.length) % items.length;
+  items[next].focus();
 }
 
 /** 창의 공통 동작: 뒤로·Esc로 닫기, 뒤 화면 스크롤 막기, 열릴 때 초점 옮기기(닫히면 되돌리기)와 가두기. Sheet를 쓰지 않는 전체 화면 창도 이것만 부르면 된다 */
@@ -305,6 +308,7 @@ export function Toast({ children, z = 60 }: { children: ReactNode; z?: number })
   return (
     <div
       role="status"
+      data-toast
       style={{ zIndex: z }}
       className="bq-appear fixed bottom-[calc(var(--nav-h)+14px)] left-1/2 flex w-[min(calc(100%-32px),440px)] -translate-x-1/2 items-center justify-between gap-2.5 rounded bg-ink px-[18px] py-[15px] text-[15px] text-paper"
     >

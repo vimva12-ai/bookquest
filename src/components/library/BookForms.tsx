@@ -5,6 +5,7 @@
 import { useState, type ReactNode } from "react";
 import { SheetFooter } from "@/components/notes/SheetFooter";
 import { Segment, Sheet } from "@/components/ui/kit";
+import { useMemoTools } from "@/lib/memo-tools";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { GENRE_INFO } from "@/lib/game/stats";
 import { shortDate, targetText } from "@/lib/reading/progress";
@@ -188,6 +189,7 @@ export function TargetDateSheet({ book, today, onClose, onSaved }: { book: Book;
 
 /* ─── 삭제 확인 ────────────────────────────────────────── */
 export function DeleteBookSheet({ book, memoCount, onClose, onDeleted }: { book: Book; memoCount: number; onClose: () => void; onDeleted: () => void }) {
+  const hasTrash = useMemoTools() === true;
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
 
@@ -210,7 +212,9 @@ export function DeleteBookSheet({ book, memoCount, onClose, onDeleted }: { book:
       <p className="font-semibold">{book.title}</p>
       {/* reading_notes.book_id는 ON DELETE CASCADE. 화면이 열린 뒤 커넥터로 들어온 메모는 개수에 없을 수 있어 0개여도 알린다 */}
       <p className="mt-2 leading-[1.75] text-danger">
-        이 책의 메모{memoCount > 0 ? ` ${memoCount}개` : ""}도 함께 지워지고, 되돌릴 수 없어요.
+        {hasTrash
+          ? `책은 되돌릴 수 없어요. 이 책의 메모${memoCount > 0 ? ` ${memoCount}개` : ""}는 휴지통에 30일 동안 남아요.`
+          : `이 책의 메모${memoCount > 0 ? ` ${memoCount}개` : ""}도 함께 지워지고, 되돌릴 수 없어요.`}
       </p>
       <p className="mt-1 leading-[1.75] text-muted">읽은 기록과 경험치·골드·능력치는 그대로 남아요.</p>
       {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
